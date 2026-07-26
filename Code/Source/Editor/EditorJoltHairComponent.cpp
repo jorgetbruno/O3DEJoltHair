@@ -22,6 +22,9 @@ namespace JoltHair
                 ->Field("GroomSettings", &EditorJoltHairComponent::m_groomSettings)
                 ->Field("DrawStrands", &EditorJoltHairComponent::m_drawStrands)
                 ->Field("DebugColor", &EditorJoltHairComponent::m_debugColor)
+                ->Field("TestSway", &EditorJoltHairComponent::m_testSway)
+                ->Field("SwayAmplitude", &EditorJoltHairComponent::m_swayAmplitude)
+                ->Field("SwayFrequency", &EditorJoltHairComponent::m_swayFrequency)
                 ;
 
             if (AZ::EditContext* editContext = serializeContext->GetEditContext())
@@ -41,6 +44,20 @@ namespace JoltHair
                         "Draw strands", "Draw the strands, in the viewport and in game mode.")
                     ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_debugColor,
                         "Debug colour", "Colour of the drawn strands.")
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_testSway,
+                        "Test sway", "Sway the scalp side to side in game mode, so the strands have "
+                        "something to react to without wiring up input or animation.")
+                        ->Attribute(AZ::Edit::Attributes::ChangeNotify, AZ::Edit::PropertyRefreshLevels::EntireTree)
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_swayAmplitude,
+                        "Sway amplitude", "How far the scalp travels to each side of rest.")
+                        ->Attribute(AZ::Edit::Attributes::Min, 0.0f)
+                        ->Attribute(AZ::Edit::Attributes::Suffix, " m")
+                        ->Attribute(AZ::Edit::Attributes::Visibility, &EditorJoltHairComponent::GetSwayVisibility)
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_swayFrequency,
+                        "Sway frequency", "Full sways per second.")
+                        ->Attribute(AZ::Edit::Attributes::Min, 0.0f)
+                        ->Attribute(AZ::Edit::Attributes::Suffix, " Hz")
+                        ->Attribute(AZ::Edit::Attributes::Visibility, &EditorJoltHairComponent::GetSwayVisibility)
                     ;
             }
         }
@@ -168,6 +185,11 @@ namespace JoltHair
         return false;
     }
 
+    AZ::Crc32 EditorJoltHairComponent::GetSwayVisibility() const
+    {
+        return m_testSway ? AZ::Edit::PropertyVisibility::Show : AZ::Edit::PropertyVisibility::Hide;
+    }
+
     void EditorJoltHairComponent::BuildGameEntity(AZ::Entity* gameEntity)
     {
         if (auto* component = gameEntity->CreateComponent<JoltHairComponent>())
@@ -175,6 +197,7 @@ namespace JoltHair
             component->SetGroomSettings(m_groomSettings);
             component->SetDrawStrands(m_drawStrands);
             component->SetDebugColor(m_debugColor);
+            component->SetTestSway(m_testSway, m_swayAmplitude, m_swayFrequency);
         }
     }
 } // namespace JoltHair

@@ -60,6 +60,12 @@ namespace JoltHair
         {
             m_debugColor = debugColor;
         }
+        void SetTestSway(bool enabled, float amplitudeMeters, float frequencyHz)
+        {
+            m_testSway = enabled;
+            m_swayAmplitude = amplitudeMeters;
+            m_swayFrequency = frequencyHz;
+        }
 
         //! The compute system every hair instance shares. Owned by the module rather
         //! than by any one component: bringing up a second one would mean a second set
@@ -108,6 +114,15 @@ namespace JoltHair
         JoltHairGroomSettings m_groomSettings;
         AZ::Color m_debugColor = AZ::Color(0.9f, 0.75f, 0.35f, 1.0f);
         bool m_drawStrands = true;
+
+        //! Built-in test motion: sways the scalp side to side so the strands have
+        //! something to react to. Game mode gives you no way to grab an entity - the
+        //! editor gizmos are edit-mode only - so without this, seeing the hair do
+        //! anything but hang means writing input or animation first.
+        bool m_testSway = false;
+        float m_swayAmplitude = 0.4f; //!< Metres of travel each side of rest.
+        float m_swayFrequency = 0.5f; //!< Full sways per second.
+        float m_swayTime = 0.0f;
 
         JPH::Ref<JPH::HairSettings> m_hairSettings;
         AZStd::unique_ptr<JPH::Hair> m_hair;

@@ -58,9 +58,15 @@ namespace JoltHair
         void RebuildPreview() const;
         AZ::u32 OnGroomChanged();
 
+        //! Edit-context helper: sway amplitude/frequency only show when sway is on.
+        AZ::Crc32 GetSwayVisibility() const;
+
         JoltHairGroomSettings m_groomSettings;
         AZ::Color m_debugColor = AZ::Color(0.9f, 0.75f, 0.35f, 1.0f);
         bool m_drawStrands = true;
+        bool m_testSway = false;
+        float m_swayAmplitude = 0.4f;
+        float m_swayFrequency = 0.5f;
 
         //! Rest-pose strands in entity-local space, as point pairs ready to draw.
         mutable AZStd::vector<AZ::Vector3> m_previewLines;

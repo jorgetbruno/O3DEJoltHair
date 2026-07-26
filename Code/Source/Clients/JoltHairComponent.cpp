@@ -53,6 +53,9 @@ namespace JoltHair
                 ->Field("GroomSettings", &JoltHairComponent::m_groomSettings)
                 ->Field("DrawStrands", &JoltHairComponent::m_drawStrands)
                 ->Field("DebugColor", &JoltHairComponent::m_debugColor)
+                ->Field("TestSway", &JoltHairComponent::m_testSway)
+                ->Field("SwayAmplitude", &JoltHairComponent::m_swayAmplitude)
+                ->Field("SwayFrequency", &JoltHairComponent::m_swayFrequency)
                 ;
 
             if (AZ::EditContext* editContext = serializeContext->GetEditContext())
@@ -211,8 +214,21 @@ namespace JoltHair
 
         AZ::Transform worldTransform = AZ::Transform::CreateIdentity();
         AZ::TransformBus::EventResult(worldTransform, GetEntityId(), &AZ::TransformBus::Events::GetWorldTM);
-        const AZ::Vector3 position = worldTransform.GetTranslation();
+        AZ::Vector3 position = worldTransform.GetTranslation();
         const AZ::Quaternion rotation = worldTransform.GetRotation();
+
+        if (m_testSway)
+        {
+            // Offset the scalp, not the entity: mutating the entity transform from its
+            // own component would fight anything else that owns it. Jolt handles a
+            // continuously moving root - that is the normal case for hair on a head -
+            // so this exercises exactly the path a walking character would.
+            m_swayTime += deltaTime;
+            const float phase = AZ::Constants::TwoPi * m_swayFrequency * m_swayTime;
+            position += rotation.TransformVector(
+                AZ::Vector3(m_swayAmplitude * sinf(phase), 0.0f, 0.0f));
+        }
+
         m_hair->SetPosition(JPH::RVec3(position.GetX(), position.GetY(), position.GetZ()));
         m_hair->SetRotation(JPH::Quat(rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()));
 
