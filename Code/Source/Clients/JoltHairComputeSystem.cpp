@@ -1,6 +1,10 @@
 #include <Clients/JoltHairComputeSystem.h>
 
 #include <AzCore/Debug/Trace.h>
+#include <AzCore/IO/FileIO.h>
+#include <AzCore/IO/Path/Path.h>
+#include <AzCore/IO/SystemFile.h>
+#include <AzCore/Utils/Utils.h>
 
 #include <Atom/RHI/Factory.h>
 #include <Atom/RHI/RHISystemInterface.h>
@@ -66,6 +70,36 @@ namespace JoltHair
 #endif
     }
 
+    bool JoltHairComputeSystem::LoadShader(
+        const char* name, JPH::Array<JPH::uint8>& outData, JPH::String& outError)
+    {
+        const AZ::IO::FixedMaxPath shaderPath =
+            AZ::IO::FixedMaxPath(AZ::Utils::GetExecutableDirectory()) / ShaderSubdirectory / name;
+
+        AZ::IO::SystemFile file;
+        if (!file.Open(shaderPath.c_str(), AZ::IO::SystemFile::SF_OPEN_READ_ONLY))
+        {
+            // Almost always a deployment problem rather than a code one, so the message
+            // names the file it wanted and where it looked.
+            outError = (AZStd::string::format(
+                "could not open '%s' - Jolt's compiled compute shaders were not deployed next to the executable",
+                shaderPath.c_str())).c_str();
+            return false;
+        }
+
+        const AZ::u64 length = file.Length();
+        outData.resize(static_cast<size_t>(length));
+        const AZ::u64 read = file.Read(length, outData.data());
+        file.Close();
+
+        if (read != length)
+        {
+            outError = (AZStd::string::format("'%s' ended early", shaderPath.c_str())).c_str();
+            return false;
+        }
+        return true;
+    }
+
     bool JoltHairComputeSystem::Init()
     {
         if (m_initAttempted)
@@ -87,12 +121,29 @@ namespace JoltHair
         JoltHairJoltRuntime::EnsureInstalled();
 
         JPH::Ref<JPH::ComputeSystemDX12> computeSystem = new JPH::ComputeSystemDX12();
+        // Before Initialize: ComputeSystem ships no default loader, and CreateComputeShader
+        // is called the moment the hair shaders load.
+        computeSystem->mShaderLoader = &JoltHairComputeSystem::LoadShader;
+
         JPH::ComputeSystemResult result;
         if (!computeSystem->Initialize(static_cast<ID3D12Device*>(nativeDevice), result) || result.HasError())
         {
-            m_failureReason = AZStd::string::format(
-                "Jolt could not start its DirectX 12 compute backend on Atom's device: %s",
-                result.HasError() ? result.GetError().c_str() : "unknown error");
+            const AZStd::string joltError = result.HasError() ? result.GetError().c_str() : "unknown error";
+            if (joltError.contains("dxcompiler"))
+            {
+                // Jolt reads its precompiled shaders' reflection data through DXC, so
+                // the DLL is required even though nothing is compiled at runtime. O3DE
+                // ships one, but only under Builders, which is not on the executable's
+                // search path - the gem's build copies it next to the binary.
+                m_failureReason =
+                    "dxcompiler.dll was not found next to the executable. It is deployed by the JoltHair "
+                    "build; a clean rebuild of the JoltHair target should restore it";
+            }
+            else
+            {
+                m_failureReason = AZStd::string::format(
+                    "Jolt could not start its DirectX 12 compute backend on Atom's device: %s", joltError.c_str());
+            }
             return false;
         }
 

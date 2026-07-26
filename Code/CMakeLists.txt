@@ -68,6 +68,57 @@ ly_add_target(
         Gem::JoltPhysics
 )
 
+# --- Runtime files Jolt's compute backend needs beside the executable --------------
+#
+# Two things, neither of which O3DE puts there on its own:
+#
+# 1. Jolt's precompiled compute shaders (.dxil). ComputeSystem has no default shader
+#    loader at all, and these live in the fetched Jolt source tree, which is not a
+#    place a shipped binary can read from.
+# 2. dxcompiler.dll. Jolt does not compile anything at runtime, but it reads the
+#    shaders' reflection data through DXC to work out their binding slots. O3DE ships
+#    the DLL under bin/.../Builders, which is not on the executable's search path, so
+#    Jolt's LoadLibraryA("dxcompiler.dll") fails and the whole backend refuses to start.
+#
+# Missing either one is reported as a warning and leaves the gem inert at runtime with
+# a message naming the file. It is never a hard configure error: this gem is an
+# experiment, and it should not be able to stop a project building.
+
+# The physics gem fetches Jolt in its own directory scope, so its ${joltphysics_SOURCE_DIR}
+# is not visible here. FetchContent records the location globally, which is; the build
+# tree layout is the fallback for a source-only or externally provided Jolt.
+include(FetchContent)
+FetchContent_GetProperties(joltphysics SOURCE_DIR jolt_hair_jolt_source)
+if(NOT jolt_hair_jolt_source)
+    set(jolt_hair_jolt_source "${CMAKE_BINARY_DIR}/_deps/joltphysics-src")
+endif()
+
+set(jolt_hair_shader_dir "${jolt_hair_jolt_source}/Jolt/Shaders")
+file(GLOB jolt_hair_shaders "${jolt_hair_shader_dir}/Hair*.dxil")
+if(jolt_hair_shaders)
+    ly_add_target_files(
+        TARGETS ${gem_name}
+        FILES ${jolt_hair_shaders}
+        OUTPUT_SUBDIRECTORY JoltHairShaders
+    )
+else()
+    message(WARNING
+        "JoltHair: no Hair*.dxil found in '${jolt_hair_shader_dir}'. The gem will build, but hair "
+        "will report at runtime that its shaders were not deployed.")
+endif()
+
+set(jolt_hair_dxc "${LY_ROOT_FOLDER}/bin/${PAL_PLATFORM_NAME}/profile/Default/Builders/DirectXShaderCompiler/dxcompiler.dll")
+if(EXISTS "${jolt_hair_dxc}")
+    ly_add_target_files(
+        TARGETS ${gem_name}
+        FILES "${jolt_hair_dxc}"
+    )
+else()
+    message(WARNING
+        "JoltHair: dxcompiler.dll not found at '${jolt_hair_dxc}'. Hair will report at runtime that "
+        "it could not start its compute backend.")
+endif()
+
 ly_add_source_properties(
     SOURCES
         Source/JoltHairModule.cpp

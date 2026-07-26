@@ -69,11 +69,24 @@ namespace JoltHair
             return m_hairShaders;
         }
 
+        //! Where the gem's build drops Jolt's precompiled compute shaders, relative to
+        //! the executable. Kept next to the binary rather than in the asset cache
+        //! because they are build output of the engine, not project content.
+        static constexpr const char* ShaderSubdirectory = "JoltHairShaders";
+
     private:
         //! Atom's D3D12 device, or null when it is not running the DX12 RHI. Kept
         //! separate from Init() so the "wrong RHI" case reads as a plain answer rather
         //! than a failure deep in setup.
         static void* FindAtomD3D12Device(AZStd::string& outFailureReason);
+
+        //! Reads one of Jolt's precompiled .dxil shaders from disk.
+        //!
+        //! ComputeSystem has no default loader - it asserts "Override this function" -
+        //! so this is required, not optional. Jolt loads the precompiled DXIL rather
+        //! than compiling anything, but it still needs dxcompiler.dll to read the
+        //! shader's reflection data and work out its binding slots.
+        static bool LoadShader(const char* name, JPH::Array<JPH::uint8>& outData, JPH::String& outError);
 
         JPH::Ref<JPH::ComputeSystem> m_computeSystem;
         JPH::Ref<JPH::ComputeQueue> m_computeQueue;

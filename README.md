@@ -39,6 +39,23 @@ the PCI bus each frame to render it.
 expected, not exceptional: O3DE also ships a Vulkan RHI, and a project running it has no
 D3D12 device to lend. In that case the gem reports why once and does nothing.
 
+### Files it needs beside the executable
+
+Two, and the build deploys both — neither is in place by default, and missing either
+leaves the gem inert with a message naming the file:
+
+- **`JoltHairShaders/*.dxil`** — Jolt's precompiled compute shaders. `ComputeSystem`
+  has *no* default shader loader (it asserts "Override this function"), and the shaders
+  live in the fetched Jolt source tree, which a shipped binary cannot read from.
+- **`dxcompiler.dll`** — Jolt compiles nothing at runtime, but reads the shaders'
+  reflection data through DXC to work out their binding slots. O3DE ships the DLL only
+  under `bin/.../Builders`, which is not on the executable's search path, so Jolt's
+  `LoadLibraryA("dxcompiler.dll")` fails and the backend refuses to start.
+
+Both are copied by `ly_add_target_files` in the gem's `CMakeLists.txt`. A missing source
+for either is a configure-time **warning**, never an error — this gem is an experiment
+and should not be able to stop a project building.
+
 ### Jolt's globals are per module
 
 Worth stating separately, because it has now bitten this gem twice. Jolt is statically
