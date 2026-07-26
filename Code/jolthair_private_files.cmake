@@ -7,4 +7,6 @@ set(FILES
     Source/Clients/JoltHairComputeSystem.h
     Source/Clients/JoltHairGroomBuilder.cpp
     Source/Clients/JoltHairGroomBuilder.h
+    Source/Clients/JoltHairJoltRuntime.cpp
+    Source/Clients/JoltHairJoltRuntime.h
 )

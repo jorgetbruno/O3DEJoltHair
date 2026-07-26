@@ -39,6 +39,24 @@ the PCI bus each frame to render it.
 expected, not exceptional: O3DE also ships a Vulkan RHI, and a project running it has no
 D3D12 device to lend. In that case the gem reports why once and does nothing.
 
+### Jolt's globals are per module
+
+Worth stating separately, because it has now bitten this gem twice. Jolt is statically
+linked into every module that uses it, so **each module owns its own copy of Jolt's
+globals** — and two of them start null:
+
+- the five allocation function pointers (`JoltHairAllocator`)
+- `JPH::Factory::sInstance` (`JoltHairJoltRuntime`)
+
+The JoltPhysics gem setting them up does nothing for this module. Missing the factory
+was an access violation inside `Factory::Find` on the first tick of game mode, a long
+way from anything that looks like hair. `JPH::Trace` and `JPH::AssertFailed` are the
+exception — those default to harmless stubs, so they are not a hazard.
+
+They also have to come *down* while the AZ allocators are still alive, which is why both
+module destructors call `JoltHairJoltRuntime::Shutdown()` rather than leaving it to
+static destruction.
+
 ## What is actually simulated
 
 There is no hair asset pipeline in O3DE, and writing one is a larger job than the
@@ -82,18 +100,25 @@ solver rather than of this gem:
 
 **Proven by running:**
 
-- Atom's D3D12 device is accepted by Jolt's compute backend, and the hair shaders load
-  against it.
+- The groom builder produces a well-formed groom — unit tests, including that every
+  strand root lands on the scalp it is skinned to (the usual reason authored hair floats
+  off a head), and that this module's Jolt factory has the hair types registered.
 - The gem builds and links against `Gem::Atom_RHI_DX12.Interface`.
-- The groom builder produces a well-formed groom — five unit tests, including that every
-  strand root lands on the scalp it is skinned to, which is the usual reason authored
-  hair floats off a head.
+
+**Compiles and links, but has not been observed working:**
+
+- The device handoff itself. An earlier revision of this README claimed it was proven;
+  it was not. The first attempt to enter game mode crashed *before* reaching it, in
+  `RegisterHair`, on this module's null `JPH::Factory::sInstance` — see
+  `JoltHairJoltRuntime.h`. That is fixed and covered by a test, but nothing has yet
+  reported back from `ComputeSystemDX12::Initialize` or `HairShaders::Init`, so treat
+  those as untested. `JoltHairComputeSystem::Init` reports which step failed.
 
 **Not yet verified — needs a running editor with a DX12 renderer:**
 
-- That strands actually simulate and collide on screen. Everything downstream of the
-  device handoff needs a GPU, so no unit test reaches it. Drop a Jolt Hair component on
-  an entity in a level and look.
+- That strands actually simulate and collide on screen. Everything from the device
+  handoff onward needs a GPU, so no unit test reaches it. Open the demo level and press
+  Ctrl+G.
 
 **Deliberately not done in this milestone:**
 

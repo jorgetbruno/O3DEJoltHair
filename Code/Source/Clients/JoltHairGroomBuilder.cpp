@@ -1,5 +1,7 @@
 #include <Clients/JoltHairGroomBuilder.h>
 
+#include <Clients/JoltHairJoltRuntime.h>
+
 #include <AzCore/Debug/Trace.h>
 #include <AzCore/Serialization/EditContext.h>
 #include <AzCore/Serialization/SerializeContext.h>
@@ -68,6 +70,11 @@ namespace JoltHair
         const JoltHairGroomSettings& settings, const AZ::Vector3& gravity, float& outMaxDistanceSqHairToScalp)
     {
         outMaxDistanceSqHairToScalp = 0.0f;
+
+        // Self-sufficient on purpose: this runs from the runtime module and from the
+        // editor module's viewport preview, and each has its own null-by-default Jolt
+        // globals. Leaving it to the caller is what crashed game mode once already.
+        JoltHairJoltRuntime::EnsureInstalled();
 
         if (settings.m_strandsPerSide < 2 || settings.m_verticesPerStrand < 2 ||
             settings.m_strandLength <= 0.0f || settings.m_scalpSize.GetX() <= 0.0f || settings.m_scalpSize.GetY() <= 0.0f)

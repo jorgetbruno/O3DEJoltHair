@@ -30,6 +30,11 @@ namespace JoltHair
         return computeSystem;
     }
 
+    void JoltHairComponent::ShutdownSharedComputeSystem()
+    {
+        GetSharedComputeSystem().Shutdown();
+    }
+
     JoltHairComponent::JoltHairComponent() = default;
 
     JoltHairComponent::~JoltHairComponent()
@@ -95,7 +100,7 @@ namespace JoltHair
     {
         AZ::TickBus::Handler::BusDisconnect();
         DestroyHair();
-        m_creationAttempted = false;
+        m_creationGaveUp = false;
     }
 
     int JoltHairComponent::GetTickOrder()
@@ -126,7 +131,7 @@ namespace JoltHair
         return physicsSystem;
     }
 
-    bool JoltHairComponent::CreateHair()
+    JoltHairComponent::CreateResult JoltHairComponent::CreateHair()
     {
         JoltHairComputeSystem& computeSystem = GetSharedComputeSystem();
         if (!computeSystem.Init())
@@ -134,14 +139,14 @@ namespace JoltHair
             AZ_Warning("JoltHair", false,
                 "Hair on entity '%s' is inactive: %s.",
                 GetEntity() ? GetEntity()->GetName().c_str() : "<unknown>", computeSystem.GetFailureReason().c_str());
-            return false;
+            return CreateResult::Unusable;
         }
 
         JPH::PhysicsSystem* physicsSystem = FindNativePhysicsSystem();
         if (physicsSystem == nullptr)
         {
-            // No warning: the scene may simply not exist yet, and the caller retries.
-            return false;
+            // No warning: the scene may simply not exist yet.
+            return CreateResult::NotReadyYet;
         }
 
         AZ::Transform worldTransform = AZ::Transform::CreateIdentity();
@@ -157,7 +162,8 @@ namespace JoltHair
         m_hairSettings = BuildProceduralGroom(m_groomSettings, localGravity, maxDistanceSq);
         if (m_hairSettings == nullptr)
         {
-            return false;
+            // BuildProceduralGroom has already said what was wrong with the settings.
+            return CreateResult::Unusable;
         }
         m_hairSettings->InitCompute(computeSystem.GetComputeSystem());
 
@@ -169,7 +175,7 @@ namespace JoltHair
             JPH::Quat(rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()),
             static_cast<JPH::ObjectLayer>(DefaultCollisionLayerIndex));
         m_hair->Init(computeSystem.GetComputeSystem());
-        return true;
+        return CreateResult::Created;
     }
 
     void JoltHairComponent::DestroyHair()
@@ -183,16 +189,16 @@ namespace JoltHair
     {
         if (m_hair == nullptr)
         {
-            // One attempt per activation for the things that will not change (no DX12
-            // device, an unusable groom); the scene not existing yet is retried, which
-            // CreateHair signals by returning false without having warned.
-            if (m_creationAttempted)
+            if (m_creationGaveUp)
             {
                 return;
             }
-            if (!CreateHair())
+            const CreateResult result = CreateHair();
+            if (result != CreateResult::Created)
             {
-                m_creationAttempted = GetSharedComputeSystem().Init() == false || m_hairSettings == nullptr;
+                // Only a permanent failure stops the retries; waiting for the physics
+                // scene is normal on the first few ticks.
+                m_creationGaveUp = (result == CreateResult::Unusable);
                 return;
             }
         }

@@ -9,8 +9,9 @@
 #include <Atom/RHI.Interface/DX12/RHIDX12Interface.h>
 #endif
 
+#include <Clients/JoltHairJoltRuntime.h>
+
 #include <Jolt/Compute/DX12/ComputeSystemDX12.h>
-#include <Jolt/Physics/Hair/RegisterHair.h>
 
 namespace JoltHair
 {
@@ -80,9 +81,10 @@ namespace JoltHair
             return false;
         }
 
-        // Hair types are not registered by RegisterTypes: Jolt keeps the hair system
-        // opt-in while it is still in development, so this has to be asked for.
-        JPH::RegisterHair();
+        // This module's own Jolt factory and type registrations, without which
+        // registering the hair types dereferences a null Factory::sInstance. See
+        // JoltHairJoltRuntime.h.
+        JoltHairJoltRuntime::EnsureInstalled();
 
         JPH::Ref<JPH::ComputeSystemDX12> computeSystem = new JPH::ComputeSystemDX12();
         JPH::ComputeSystemResult result;

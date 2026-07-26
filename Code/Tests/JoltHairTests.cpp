@@ -4,13 +4,11 @@
 #include <AzCore/JSON/document.h>
 #include <AzCore/Serialization/Json/JsonSerialization.h>
 
-#include <Clients/JoltHairAllocator.h>
 #include <Clients/JoltHairGroomBuilder.h>
+#include <Clients/JoltHairJoltRuntime.h>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Factory.h>
-#include <Jolt/RegisterTypes.h>
-#include <Jolt/Physics/Hair/RegisterHair.h>
 
 namespace JoltHair
 {
@@ -25,20 +23,20 @@ namespace JoltHair
     protected:
         void SetUp() override
         {
-            // This module's Jolt hooks are its own and start null; the groom builder
-            // allocates Jolt containers immediately. See JoltHairAllocator.h.
-            JoltHairAllocator::Install();
-
-            JPH::Factory::sInstance = new JPH::Factory();
-            JPH::RegisterTypes();
-            JPH::RegisterHair(); // hair types are opt-in while the solver is in development
+            // Through the same helper production uses, deliberately. This fixture used
+            // to set the factory up by hand, which meant it proved nothing about
+            // whether the gem itself ever did - and it did not, so entering game mode
+            // dereferenced a null Factory::sInstance inside RegisterHair.
+            JoltHairJoltRuntime::EnsureInstalled();
         }
 
         void TearDown() override
         {
-            JPH::UnregisterTypes();
-            delete JPH::Factory::sInstance;
-            JPH::Factory::sInstance = nullptr;
+            // Symmetric with SetUp, and the same call the module destructors make.
+            // Without it the factory and the type registrations outlive the AZ
+            // allocator they came from, and the process aborts on the way out with
+            // nothing printed.
+            JoltHairJoltRuntime::Shutdown();
         }
 
         static JoltHairGroomSettings SmallGroom()
@@ -182,6 +180,31 @@ namespace JoltHair
         EXPECT_FLOAT_EQ(settings.m_linearDamping, 0.4f);
         EXPECT_FLOAT_EQ(settings.m_angularDamping, 0.4f);
         EXPECT_TRUE(settings.m_scalpSize.IsClose(AZ::Vector2(0.25f, 0.25f)));
+    }
+
+    //! The crash this gem shipped with, reduced to a test.
+    //!
+    //! Jolt is statically linked per module, so JPH::Factory::sInstance is this
+    //! module's own and starts null - the physics gem building one does nothing here.
+    //! Registering the hair types went straight through it, which surfaced as an
+    //! access violation inside Factory::Find on the first tick of game mode. The
+    //! fixture above now installs the globals the same way the gem does, so this
+    //! checks the thing that was actually missing.
+    TEST_F(JoltHairGroomTests, ThisModuleHasItsOwnJoltFactoryWithTheHairTypesRegistered)
+    {
+        ASSERT_NE(JPH::Factory::sInstance, nullptr)
+            << "this module's Jolt factory was never created";
+
+        // RegisterHair puts the hair settings type in the factory; without it, anything
+        // that serializes or reflects hair finds nothing.
+        EXPECT_NE(JPH::Factory::sInstance->Find("HairSettings"), nullptr)
+            << "the hair types are not registered in this module's factory";
+
+        // Idempotent, and does not replace a live factory - a second one would strand
+        // every type registered in the first.
+        const JPH::Factory* before = JPH::Factory::sInstance;
+        JoltHairJoltRuntime::EnsureInstalled();
+        EXPECT_EQ(JPH::Factory::sInstance, before);
     }
 
 } // namespace JoltHair

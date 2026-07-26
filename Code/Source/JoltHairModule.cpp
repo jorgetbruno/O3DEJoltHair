@@ -3,6 +3,7 @@
 
 #include <Clients/JoltHairAllocator.h>
 #include <Clients/JoltHairComponent.h>
+#include <Clients/JoltHairJoltRuntime.h>
 
 namespace JoltHair
 {
@@ -23,6 +24,16 @@ namespace JoltHair
                 {
                     JoltHairComponent::CreateDescriptor(),
                 });
+        }
+
+        ~JoltHairModule() override
+        {
+            // While the AZ allocators and Atom's device are both still up. Left to
+            // static destruction instead, this module's Jolt globals are released after
+            // the allocator they came from - a shutdown crash with nothing to attribute
+            // it to. Reverse order of setup: GPU resources, then the Jolt globals.
+            JoltHairComponent::ShutdownSharedComputeSystem();
+            JoltHairJoltRuntime::Shutdown();
         }
 
         AZ::ComponentTypeList GetRequiredSystemComponents() const override

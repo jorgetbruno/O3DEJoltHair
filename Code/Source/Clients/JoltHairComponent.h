@@ -66,6 +66,12 @@ namespace JoltHair
         //! of compiled shaders and a second queue on the same device.
         static JoltHairComputeSystem& GetSharedComputeSystem();
 
+        //! Releases the shared compute system's device resources. Called from the
+        //! module destructors: the instance itself is a function-local static and so
+        //! would otherwise be torn down during static destruction, after the AZ
+        //! allocators and after Atom has taken its device away.
+        static void ShutdownSharedComputeSystem();
+
     protected:
         // AZ::Component
         void Activate() override;
@@ -76,10 +82,19 @@ namespace JoltHair
         int GetTickOrder() override;
 
     private:
-        //! Builds the groom and the native hair instance. Returns false when the compute
-        //! system is unavailable or the groom settings are unusable, in which case the
-        //! component stays inert rather than retrying every frame.
-        bool CreateHair();
+        //! Why hair could not be created yet.
+        enum class CreateResult
+        {
+            Created,
+            //! Nothing is wrong; the physics scene simply does not exist yet. Retried.
+            NotReadyYet,
+            //! No DX12 device, or a groom that does not describe hair. Neither changes
+            //! by trying again, so the component goes inert and says so once.
+            Unusable,
+        };
+
+        //! Builds the groom and the native hair instance.
+        CreateResult CreateHair();
         void DestroyHair();
 
         //! The physics gem's native system for this entity's scene, or null before the
@@ -98,8 +113,8 @@ namespace JoltHair
         AZStd::unique_ptr<JPH::Hair> m_hair;
         AzPhysics::SceneHandle m_sceneHandle = AzPhysics::InvalidSceneHandle;
 
-        //! Set once creation has been attempted, successfully or not, so a groom that
-        //! cannot be built is reported once instead of every tick.
-        bool m_creationAttempted = false;
+        //! Set when creation failed for a reason that will not change, so the failure
+        //! is reported once instead of every tick.
+        bool m_creationGaveUp = false;
     };
 } // namespace JoltHair
