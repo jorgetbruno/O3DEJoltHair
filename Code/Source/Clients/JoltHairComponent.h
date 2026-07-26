@@ -47,6 +47,20 @@ namespace JoltHair
         JoltHairComponent();
         ~JoltHairComponent() override;
 
+        //! Configuration, set by the editor component when it spawns this one.
+        void SetGroomSettings(const JoltHairGroomSettings& groomSettings)
+        {
+            m_groomSettings = groomSettings;
+        }
+        void SetDrawStrands(bool drawStrands)
+        {
+            m_drawStrands = drawStrands;
+        }
+        void SetDebugColor(const AZ::Color& debugColor)
+        {
+            m_debugColor = debugColor;
+        }
+
         //! The compute system every hair instance shares. Owned by the module rather
         //! than by any one component: bringing up a second one would mean a second set
         //! of compiled shaders and a second queue on the same device.

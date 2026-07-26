@@ -1,0 +1,180 @@
+#include <Editor/EditorJoltHairComponent.h>
+
+#include <AzCore/Component/Entity.h>
+#include <AzCore/Component/TransformBus.h>
+#include <AzCore/Serialization/EditContext.h>
+#include <AzCore/Serialization/SerializeContext.h>
+
+#include <Clients/JoltHairComponent.h>
+
+#include <Jolt/Physics/Hair/HairSettings.h>
+
+namespace JoltHair
+{
+    void EditorJoltHairComponent::Reflect(AZ::ReflectContext* context)
+    {
+        JoltHairGroomSettings::Reflect(context);
+
+        if (auto* serializeContext = azrtti_cast<AZ::SerializeContext*>(context))
+        {
+            serializeContext->Class<EditorJoltHairComponent, AzToolsFramework::Components::EditorComponentBase>()
+                ->Version(1)
+                ->Field("GroomSettings", &EditorJoltHairComponent::m_groomSettings)
+                ->Field("DrawStrands", &EditorJoltHairComponent::m_drawStrands)
+                ->Field("DebugColor", &EditorJoltHairComponent::m_debugColor)
+                ;
+
+            if (AZ::EditContext* editContext = serializeContext->GetEditContext())
+            {
+                editContext->Class<EditorJoltHairComponent>(
+                    "Jolt Hair (experimental)",
+                    "GPU strand simulation using Jolt's hair solver. The viewport shows the rest pose; "
+                    "the hair only moves in game mode, and only with the DirectX 12 renderer.")
+                    ->ClassElement(AZ::Edit::ClassElements::EditorData, "")
+                        ->Attribute(AZ::Edit::Attributes::AppearsInAddComponentMenu, AZ_CRC_CE("Game"))
+                        ->Attribute(AZ::Edit::Attributes::Category, "Jolt Physics")
+                        ->Attribute(AZ::Edit::Attributes::AutoExpand, true)
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_groomSettings,
+                        "Groom", "The patch of hair to simulate.")
+                        ->Attribute(AZ::Edit::Attributes::ChangeNotify, &EditorJoltHairComponent::OnGroomChanged)
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_drawStrands,
+                        "Draw strands", "Draw the strands, in the viewport and in game mode.")
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_debugColor,
+                        "Debug colour", "Colour of the drawn strands.")
+                    ;
+            }
+        }
+    }
+
+    void EditorJoltHairComponent::GetProvidedServices(AZ::ComponentDescriptor::DependencyArrayType& provided)
+    {
+        provided.push_back(AZ_CRC_CE("JoltHairService"));
+    }
+
+    void EditorJoltHairComponent::GetIncompatibleServices(AZ::ComponentDescriptor::DependencyArrayType& incompatible)
+    {
+        incompatible.push_back(AZ_CRC_CE("JoltHairService"));
+    }
+
+    void EditorJoltHairComponent::GetRequiredServices(AZ::ComponentDescriptor::DependencyArrayType& required)
+    {
+        required.push_back(AZ_CRC_CE("TransformService"));
+    }
+
+    void EditorJoltHairComponent::Activate()
+    {
+        AzToolsFramework::Components::EditorComponentBase::Activate();
+        AzFramework::EntityDebugDisplayEventBus::Handler::BusConnect(GetEntityId());
+        AzToolsFramework::EditorComponentSelectionRequestsBus::Handler::BusConnect(GetEntityId());
+        m_previewDirty = true;
+    }
+
+    void EditorJoltHairComponent::Deactivate()
+    {
+        AzToolsFramework::EditorComponentSelectionRequestsBus::Handler::BusDisconnect();
+        AzFramework::EntityDebugDisplayEventBus::Handler::BusDisconnect();
+        AzToolsFramework::Components::EditorComponentBase::Deactivate();
+    }
+
+    AZ::u32 EditorJoltHairComponent::OnGroomChanged()
+    {
+        m_previewDirty = true;
+        return AZ::Edit::PropertyRefreshLevels::AttributesAndValues;
+    }
+
+    void EditorJoltHairComponent::RebuildPreview() const
+    {
+        m_previewDirty = false;
+        m_previewLines.clear();
+        m_previewBounds = AZ::Aabb::CreateNull();
+
+        // Gravity only shapes the sagged rest pose Jolt precomputes; the preview shows
+        // the modelled pose, so a nominal downward vector is enough to build with.
+        float maxDistanceSq = 0.0f;
+        JPH::Ref<JPH::HairSettings> hairSettings =
+            BuildProceduralGroom(m_groomSettings, AZ::Vector3(0.0f, 0.0f, -9.81f), maxDistanceSq);
+        if (hairSettings == nullptr)
+        {
+            return;
+        }
+
+        for (const JPH::HairSettings::RStrand& strand : hairSettings->mRenderStrands)
+        {
+            for (JPH::uint32 vertex = strand.mStartVtx; vertex + 1 < strand.mEndVtx; ++vertex)
+            {
+                const JPH::Float3& from = hairSettings->mRenderVertices[vertex].mPosition;
+                const JPH::Float3& to = hairSettings->mRenderVertices[vertex + 1].mPosition;
+                const AZ::Vector3 fromPoint(from.x, from.y, from.z);
+                const AZ::Vector3 toPoint(to.x, to.y, to.z);
+                m_previewLines.push_back(fromPoint);
+                m_previewLines.push_back(toPoint);
+                m_previewBounds.AddPoint(fromPoint);
+                m_previewBounds.AddPoint(toPoint);
+            }
+        }
+    }
+
+    void EditorJoltHairComponent::DisplayEntityViewport(
+        [[maybe_unused]] const AzFramework::ViewportInfo& viewportInfo,
+        AzFramework::DebugDisplayRequests& debugDisplay)
+    {
+        if (!m_drawStrands)
+        {
+            return;
+        }
+        if (m_previewDirty)
+        {
+            RebuildPreview();
+        }
+        if (m_previewLines.empty())
+        {
+            return;
+        }
+
+        AZ::Transform worldTransform = AZ::Transform::CreateIdentity();
+        AZ::TransformBus::EventResult(worldTransform, GetEntityId(), &AZ::TransformBus::Events::GetWorldTM);
+        // Scale would stretch the groom without changing what the simulation builds from
+        // it, since the groom is authored in metres.
+        worldTransform.ExtractUniformScale();
+
+        m_previewLinesWorld.resize(m_previewLines.size());
+        for (size_t i = 0; i < m_previewLines.size(); ++i)
+        {
+            m_previewLinesWorld[i] = worldTransform.TransformPoint(m_previewLines[i]);
+        }
+        debugDisplay.DrawLines(m_previewLinesWorld, m_debugColor);
+    }
+
+    AZ::Aabb EditorJoltHairComponent::GetEditorSelectionBoundsViewport(
+        [[maybe_unused]] const AzFramework::ViewportInfo& viewportInfo)
+    {
+        if (m_previewDirty)
+        {
+            RebuildPreview();
+        }
+        if (!m_previewBounds.IsValid())
+        {
+            return AZ::Aabb::CreateNull();
+        }
+
+        AZ::Transform worldTransform = AZ::Transform::CreateIdentity();
+        AZ::TransformBus::EventResult(worldTransform, GetEntityId(), &AZ::TransformBus::Events::GetWorldTM);
+        worldTransform.ExtractUniformScale();
+        return m_previewBounds.GetTransformedAabb(worldTransform);
+    }
+
+    bool EditorJoltHairComponent::SupportsEditorRayIntersect()
+    {
+        return false;
+    }
+
+    void EditorJoltHairComponent::BuildGameEntity(AZ::Entity* gameEntity)
+    {
+        if (auto* component = gameEntity->CreateComponent<JoltHairComponent>())
+        {
+            component->SetGroomSettings(m_groomSettings);
+            component->SetDrawStrands(m_drawStrands);
+            component->SetDebugColor(m_debugColor);
+        }
+    }
+} // namespace JoltHair

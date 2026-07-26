@@ -1,6 +1,9 @@
 #include <AzTest/AzTest.h>
 #include <AzCore/UnitTest/TestTypes.h>
 
+#include <AzCore/JSON/document.h>
+#include <AzCore/Serialization/Json/JsonSerialization.h>
+
 #include <Clients/JoltHairAllocator.h>
 #include <Clients/JoltHairGroomBuilder.h>
 
@@ -149,6 +152,36 @@ namespace JoltHair
         EXPECT_EQ(smallHair->mRenderStrands.size(), 16u);
         EXPECT_EQ(largeHair->mRenderStrands.size(), 64u);
         EXPECT_GT(largeHair->mRenderVertices.size(), smallHair->mRenderVertices.size());
+    }
+
+    //! The demo level stores groom settings by field name. A rename would not fail to
+    //! load - it would silently fall back to defaults, which is the quiet version of
+    //! this bug and the hardest to spot in a viewport. This pins the names the level
+    //! actually writes.
+    TEST_F(JoltHairGroomTests, TheFieldNamesTheDemoLevelWritesStillLoad)
+    {
+        const char* levelPayload = R"JSON({
+            "ScalpSize": [0.25, 0.25],
+            "StrandsPerSide": 8,
+            "VerticesPerStrand": 14,
+            "StrandLength": 1.2,
+            "LinearDamping": 0.4,
+            "AngularDamping": 0.4
+        })JSON";
+
+        rapidjson::Document doc;
+        ASSERT_FALSE(doc.Parse(levelPayload).HasParseError());
+
+        JoltHairGroomSettings settings;
+        const auto result = AZ::JsonSerialization::Load(settings, doc);
+        ASSERT_NE(AZ::JsonSerializationResult::Processing::Halted, result.GetProcessing());
+
+        EXPECT_EQ(settings.m_strandsPerSide, 8u);
+        EXPECT_EQ(settings.m_verticesPerStrand, 14u);
+        EXPECT_FLOAT_EQ(settings.m_strandLength, 1.2f);
+        EXPECT_FLOAT_EQ(settings.m_linearDamping, 0.4f);
+        EXPECT_FLOAT_EQ(settings.m_angularDamping, 0.4f);
+        EXPECT_TRUE(settings.m_scalpSize.IsClose(AZ::Vector2(0.25f, 0.25f)));
     }
 
 } // namespace JoltHair

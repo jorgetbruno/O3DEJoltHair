@@ -50,6 +50,34 @@ a character.
 Jolt's own sample loads a groom, a scalp mesh, a skeleton and per-vertex skin weights
 from binary assets, which is the shape the real thing takes.
 
+## Demo level
+
+`JoltPhysicsTest/Levels/Hair/Hair.prefab` — six entities in a row in front of the camera:
+
+| Entity | Shows |
+|---|---|
+| `Hair_Default` | the defaults, hanging free |
+| `Hair_LongSoft` | long, lightly damped — the one that visibly swings |
+| `Hair_ShortStiff` | short, heavily damped — the control, barely moves |
+| `Hair_Dense` | 576 strands, for cost rather than behaviour |
+| `Obstacle_ConvexBox` | a 1 m box with a **convex hull** collider |
+| `Hair_OverObstacle` | a wide patch draped over that box |
+
+**Press Ctrl+G.** The viewport shows the rest pose only; nothing moves until game mode,
+because simulating needs the GPU compute path.
+
+Two things about that obstacle are worth knowing, because they are limitations of the
+solver rather than of this gem:
+
+- **Jolt hair only collides with `ConvexHullShape`** (`Hair.cpp` tests the sub-type
+  explicitly, and the class comment lists other shapes as missing). That is why the
+  obstacle uses a mesh collider baked to Convex and not a box collider — and why the
+  ground plane, which is a box collider, will **not** stop hair. Strands falling through
+  the floor is expected, not a bug.
+- The obstacle's collider bakes its hull from the render mesh when the component
+  activates. If the model asset had not finished loading, the hull will be empty; press
+  **Bake from render mesh** on the collider to rebuild it.
+
 ## Status
 
 **Proven by running:**
