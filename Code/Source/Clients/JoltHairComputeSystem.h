@@ -3,6 +3,11 @@
 #include <AzCore/IO/Path/Path.h>
 #include <AzCore/std/string/string.h>
 
+namespace AZ::RPI
+{
+    class Buffer;
+}
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Reference.h>
 #include <Jolt/Compute/ComputeSystem.h>
@@ -74,6 +79,21 @@ namespace JoltHair
         //! the executable. Kept next to the binary rather than in the asset cache
         //! because they are build output of the engine, not project content.
         static constexpr const char* ShaderSubdirectory = "JoltHairShaders";
+
+        //! Copies a Jolt compute buffer into an Atom buffer, GPU to GPU, on Jolt's own
+        //! compute queue - the hand-off that keeps milestone two's strand positions off
+        //! the CPU entirely.
+        //!
+        //! Callable only after Hair::Update, which ends with ExecuteAndWait: the queue
+        //! is idle and every buffer has decayed to D3D12_RESOURCE_STATE_COMMON, from
+        //! which buffers promote implicitly to COPY_SOURCE / COPY_DEST - so this needs
+        //! no barriers and no cross-queue fence. The destination is an Atom pool
+        //! suballocation, hence the allocation offset; Atom's own reads happen in
+        //! command lists submitted after this returns (it waits), so ordering against
+        //! the renderer is by construction, not by synchronisation.
+        bool CopyToRhiBuffer(
+            JPH::ComputeBuffer* source, AZ::RPI::Buffer* destination, AZ::u64 byteCount,
+            AZStd::string& outFailureReason);
 
     private:
         //! Atom's D3D12 device, or null when it is not running the DX12 RHI. Kept

@@ -5,8 +5,12 @@ set(FILES
     Source/Clients/JoltHairComponent.h
     Source/Clients/JoltHairComputeSystem.cpp
     Source/Clients/JoltHairComputeSystem.h
+    Source/Clients/JoltHairFeatureProcessor.cpp
+    Source/Clients/JoltHairFeatureProcessor.h
     Source/Clients/JoltHairGroomBuilder.cpp
     Source/Clients/JoltHairGroomBuilder.h
+    Source/Clients/JoltHairSegments.cpp
+    Source/Clients/JoltHairSegments.h
     Source/Clients/JoltHairJoltRuntime.cpp
     Source/Clients/JoltHairJoltRuntime.h
 )

@@ -139,13 +139,22 @@ solver rather than of this gem:
   (still inert under an installed engine). All three now have regression cover or a
   message that names the failing step.
 
-**Deliberately not done in this milestone:**
+**Milestone two — implemented, compiles, shader builds through the Asset Processor,
+not yet observed on screen:**
 
-- *Rendering.* Strands are drawn as debug lines, which means reading every strand back
-  from the GPU each frame — the one thing GPU hair exists to avoid. This is the honest
-  cost of seeing the simulation before the renderer exists, and `DrawStrands` is exactly
-  what milestone two deletes: `Hair::GetRenderPositionsCB()` hands back a compute buffer
-  whose `ID3D12Resource` an Atom pass can bind directly.
+- *GPU ribbon rendering.* `JoltHairFeatureProcessor` draws the strands straight from
+  the GPU: after `Hair::Update` (which ends in `ExecuteAndWait`, leaving the queue idle
+  and every buffer decayed to `D3D12_RESOURCE_STATE_COMMON`), the solver's render
+  positions are copied GPU-to-GPU into an Atom pool buffer on Jolt's own compute queue —
+  no barriers, no cross-queue fences, no PCIe readback. A vertex-pulling shader
+  (`Assets/Shaders/JoltHairStrands.azsl`, verified compiling through
+  AssetProcessorBatch) expands each segment into a camera-facing ribbon from that
+  buffer plus a static segment-index buffer, with Kajiya-Kay-flavoured shading, and the
+  draw goes into the existing `auxgeom` draw list so no pass or pipeline work was
+  needed. The debug-line readback survives only as the fallback (`GPU ribbons` off, or
+  any setup failure — every failure path warns and falls back rather than going blank).
+
+**Deliberately not done yet:**
 - *Vulkan.* Jolt has a VK compute backend; Atom's Vulkan RHI would need the equivalent
   device handle. Until then the gem builds to nothing off Windows.
 - *Assets.* See above.
@@ -157,6 +166,9 @@ solver rather than of this gem:
 
 1. **This.** Device handoff, compute dispatch, physics coupling — proven, drawn as debug
    lines.
-2. Keep it on the GPU: bind the render positions buffer into an Atom pass, expand strands
-   to camera-facing ribbons, shade them.
+2. **Implemented, pending visual confirmation.** Strands render from the GPU buffer as
+   shaded camera-facing ribbons via a feature processor and the auxgeom draw list; the
+   debug-line readback is now only a fallback. Not yet done from the original plan:
+   a dedicated material/pass (lighting is a hard-coded directional approximation),
+   and overlapping the physics compute with the frame (the copy still CPU-waits).
 3. Assets, an editor component mode, and skinning to a real skeleton.

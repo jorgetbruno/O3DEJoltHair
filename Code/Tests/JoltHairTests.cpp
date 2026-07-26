@@ -6,6 +6,7 @@
 
 #include <Clients/JoltHairGroomBuilder.h>
 #include <Clients/JoltHairJoltRuntime.h>
+#include <Clients/JoltHairSegments.h>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Factory.h>
@@ -205,6 +206,51 @@ namespace JoltHair
         const JPH::Factory* before = JPH::Factory::sInstance;
         JoltHairJoltRuntime::EnsureInstalled();
         EXPECT_EQ(JPH::Factory::sInstance, before);
+    }
+
+    //! The static half of the ribbon draw: the segment index pairs the vertex shader
+    //! pulls geometry through. A wrong pair does not crash anything - it silently
+    //! draws a ribbon between two unrelated points, which on a full groom just looks
+    //! like bad hair. Only the indices themselves can prove they are right.
+    TEST_F(JoltHairGroomTests, SegmentPairsChainEachStrandAndNeverCrossStrands)
+    {
+        float maxDistanceSq = 0.0f;
+        JPH::Ref<JPH::HairSettings> hair = BuildProceduralGroom(SmallGroom(), DownwardGravity(), maxDistanceSq);
+        ASSERT_NE(hair, nullptr);
+
+        const AZStd::vector<AZ::u32> pairs = BuildSegmentIndexPairs(*hair);
+        ASSERT_FALSE(pairs.empty());
+        ASSERT_EQ(pairs.size() % 2, 0u);
+
+        // Total segments: per strand, one fewer than its vertex count.
+        size_t expectedSegments = 0;
+        for (const JPH::HairSettings::RStrand& strand : hair->mRenderStrands)
+        {
+            expectedSegments += strand.VertexCount() - 1;
+        }
+        EXPECT_EQ(pairs.size() / 2, expectedSegments);
+
+        // Every pair is consecutive (a strand is a chain, not a soup), in range, and
+        // stays inside one strand.
+        for (size_t i = 0; i < pairs.size(); i += 2)
+        {
+            EXPECT_EQ(pairs[i] + 1, pairs[i + 1]) << "pair " << i / 2;
+            EXPECT_LT(pairs[i + 1], hair->mRenderVertices.size());
+
+            bool insideOneStrand = false;
+            for (const JPH::HairSettings::RStrand& strand : hair->mRenderStrands)
+            {
+                if (pairs[i] >= strand.mStartVtx && pairs[i + 1] < strand.mEndVtx)
+                {
+                    insideOneStrand = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(insideOneStrand) << "pair " << i / 2 << " spans two strands";
+        }
+
+        // Six vertices per segment is what the draw call must ask for.
+        EXPECT_EQ(RibbonVertexCount(pairs.size()), pairs.size() / 2 * 6);
     }
 
 } // namespace JoltHair

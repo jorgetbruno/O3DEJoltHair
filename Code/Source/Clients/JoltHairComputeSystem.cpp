@@ -17,6 +17,11 @@
 
 #include <Clients/JoltHairJoltRuntime.h>
 
+#include <Atom/RHI/Buffer.h>
+#include <Atom/RPI.Public/Buffer/Buffer.h>
+
+#include <Jolt/Compute/DX12/ComputeBufferDX12.h>
+#include <Jolt/Compute/DX12/ComputeQueueDX12.h>
 #include <Jolt/Compute/DX12/ComputeSystemDX12.h>
 
 namespace JoltHair
@@ -233,6 +238,62 @@ namespace JoltHair
         return true;
 #else
         m_failureReason = "built without Jolt's DirectX 12 compute backend";
+        return false;
+#endif
+    }
+
+    bool JoltHairComputeSystem::CopyToRhiBuffer(
+        JPH::ComputeBuffer* source, AZ::RPI::Buffer* destination, AZ::u64 byteCount,
+        AZStd::string& outFailureReason)
+    {
+#if defined(AZ_PLATFORM_WINDOWS) && defined(JPH_USE_DX12)
+        if (!IsReady() || source == nullptr || destination == nullptr || byteCount == 0)
+        {
+            outFailureReason = "the compute system is not ready";
+            return false;
+        }
+
+        ID3D12Resource* sourceResource =
+            static_cast<JPH::ComputeBufferDX12*>(source)->GetResourceGPU();
+        if (sourceResource == nullptr)
+        {
+            outFailureReason = "the Jolt buffer has no GPU resource";
+            return false;
+        }
+
+        AZ::RHI::Buffer* rhiBuffer = destination->GetRHIBuffer();
+        auto deviceBuffer = rhiBuffer != nullptr ? rhiBuffer->GetDeviceBuffer(0) : nullptr;
+        if (deviceBuffer == nullptr)
+        {
+            outFailureReason = "the Atom buffer has no device buffer";
+            return false;
+        }
+        ID3D12Resource* destinationResource = AZ::DX12::GetBufferResource(*deviceBuffer);
+        if (destinationResource == nullptr)
+        {
+            outFailureReason = "the Atom buffer exposed no native resource";
+            return false;
+        }
+        // Atom pool buffers are suballocations of one big resource; the copy has to
+        // land at this buffer's offset within it, not at zero.
+        const AZ::u64 destinationOffset = AZ::DX12::GetBufferAllocationOffset(*deviceBuffer);
+
+        auto* queue = static_cast<JPH::ComputeQueueDX12*>(m_computeQueue.GetPtr());
+        ID3D12GraphicsCommandList* commandList = queue->Start();
+        if (commandList == nullptr)
+        {
+            outFailureReason = "the compute queue could not start a command list";
+            return false;
+        }
+        commandList->CopyBufferRegion(destinationResource, destinationOffset, sourceResource, 0, byteCount);
+        queue->Execute();
+        queue->Wait();
+        return true;
+#else
+        AZ_UNUSED(source);
+        AZ_UNUSED(destination);
+        AZ_UNUSED(byteCount);
+        outFailureReason = "built without Jolt's DirectX 12 compute backend";
         return false;
 #endif
     }

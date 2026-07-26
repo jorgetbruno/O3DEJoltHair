@@ -12,6 +12,11 @@
 
 #include <JoltPhysics/JoltPhysicsBus.h>
 
+#include <Atom/RPI.Public/FeatureProcessorFactory.h>
+#include <Atom/RPI.Public/Scene.h>
+
+#include <Clients/JoltHairSegments.h>
+
 #include <Jolt/Physics/Hair/Hair.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -56,7 +61,11 @@ namespace JoltHair
                 ->Field("TestSway", &JoltHairComponent::m_testSway)
                 ->Field("SwayAmplitude", &JoltHairComponent::m_swayAmplitude)
                 ->Field("SwayFrequency", &JoltHairComponent::m_swayFrequency)
+                ->Field("GpuRibbons", &JoltHairComponent::m_gpuRibbons)
+                ->Field("StrandWidth", &JoltHairComponent::m_strandWidth)
                 ;
+
+            JoltHairFeatureProcessor::Reflect(context);
 
             if (AZ::EditContext* editContext = serializeContext->GetEditContext())
             {
@@ -102,8 +111,11 @@ namespace JoltHair
     void JoltHairComponent::Deactivate()
     {
         AZ::TickBus::Handler::BusDisconnect();
+        ReleaseRenderEntry();
         DestroyHair();
         m_creationGaveUp = false;
+        m_ribbonsGaveUp = false;
+        m_ribbonSetupTicksRemaining = 600;
     }
 
     int JoltHairComponent::GetTickOrder()
@@ -183,9 +195,109 @@ namespace JoltHair
 
     void JoltHairComponent::DestroyHair()
     {
+        ReleaseRenderEntry();
         m_hair.reset();
         m_hairSettings = nullptr;
         m_sceneHandle = AzPhysics::InvalidSceneHandle;
+    }
+
+    bool JoltHairComponent::TryCreateRenderEntry()
+    {
+        if (m_renderEntry != nullptr)
+        {
+            return true;
+        }
+        if (m_ribbonsGaveUp || m_hairSettings == nullptr)
+        {
+            return false;
+        }
+        if (--m_ribbonSetupTicksRemaining < 0)
+        {
+            AZ_Warning("JoltHair", false,
+                "Hair on entity '%s' gave up waiting for ribbon rendering (no RPI scene, or the strand shader "
+                "never appeared - is the Asset Processor done?). Falling back to debug lines.",
+                GetEntity() ? GetEntity()->GetName().c_str() : "<unknown>");
+            m_ribbonsGaveUp = true;
+            return false;
+        }
+
+        AZ::RPI::Scene* scene = AZ::RPI::Scene::GetSceneForEntityId(GetEntityId());
+        if (scene == nullptr)
+        {
+            return false; // retried next tick
+        }
+
+        // Registration with the factory is process-wide and idempotent-by-guard; the
+        // gem has no system component, so the first hair does it.
+        static bool s_factoryRegistered = false;
+        if (!s_factoryRegistered)
+        {
+            if (auto* factory = AZ::RPI::FeatureProcessorFactory::Get())
+            {
+                factory->RegisterFeatureProcessor<JoltHairFeatureProcessor>();
+                s_factoryRegistered = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        m_featureProcessor = scene->GetFeatureProcessor<JoltHairFeatureProcessor>();
+        if (m_featureProcessor == nullptr)
+        {
+            m_featureProcessor = scene->EnableFeatureProcessor<JoltHairFeatureProcessor>();
+        }
+        if (m_featureProcessor == nullptr)
+        {
+            return false;
+        }
+
+        const AZStd::vector<AZ::u32> segmentPairs = BuildSegmentIndexPairs(*m_hairSettings);
+        m_renderEntry = m_featureProcessor->AcquireHair(
+            GetEntity() ? GetEntity()->GetName().c_str() : "hair",
+            static_cast<AZ::u32>(m_hairSettings->mRenderVertices.size()),
+            segmentPairs, m_debugColor, 0.5f * m_strandWidth);
+        if (m_renderEntry != nullptr)
+        {
+            AZ_Printf("JoltHair", "Hair on entity '%s' rendering %zu segments as GPU ribbons.\n",
+                GetEntity() ? GetEntity()->GetName().c_str() : "<unknown>", segmentPairs.size() / 2);
+        }
+        return m_renderEntry != nullptr;
+    }
+
+    void JoltHairComponent::ReleaseRenderEntry()
+    {
+        if (m_featureProcessor != nullptr && m_renderEntry != nullptr)
+        {
+            m_featureProcessor->ReleaseHair(m_renderEntry);
+        }
+        m_renderEntry = nullptr;
+        m_featureProcessor = nullptr;
+    }
+
+    void JoltHairComponent::UpdateRenderEntry(const AZ::Vector3& hairPosition, const AZ::Quaternion& hairRotation)
+    {
+        AZ::RPI::Buffer* positionsBuffer = m_featureProcessor->GetPositionsBuffer(m_renderEntry);
+        const AZ::u64 byteCount = static_cast<AZ::u64>(m_hairSettings->mRenderVertices.size()) * sizeof(float) * 3;
+
+        AZStd::string copyFailure;
+        if (!GetSharedComputeSystem().CopyToRhiBuffer(
+                m_hair->GetRenderPositionsCB(), positionsBuffer, byteCount, copyFailure))
+        {
+            AZ_Warning("JoltHair", false,
+                "Hair on entity '%s' could not copy strand positions to the renderer (%s); falling back to "
+                "debug lines.",
+                GetEntity() ? GetEntity()->GetName().c_str() : "<unknown>", copyFailure.c_str());
+            ReleaseRenderEntry();
+            m_ribbonsGaveUp = true;
+            return;
+        }
+
+        m_featureProcessor->SetHairToWorld(
+            m_renderEntry,
+            AZ::Matrix4x4::CreateFromQuaternionAndTranslation(hairRotation, hairPosition),
+            hairPosition);
     }
 
     void JoltHairComponent::OnTick(float deltaTime, [[maybe_unused]] AZ::ScriptTimePoint time)
@@ -243,7 +355,14 @@ namespace JoltHair
             deltaTime, jointToHair, &jointMatrix, *physicsSystem, computeSystem.GetHairShaders(),
             computeSystem.GetComputeSystem(), computeSystem.GetComputeQueue());
 
-        if (m_drawStrands)
+        // Milestone two: hand the strand positions straight to the renderer, GPU to
+        // GPU. The debug-line readback runs only while ribbons are off or still
+        // coming up, so the expensive path is also the temporary one.
+        if (m_gpuRibbons && TryCreateRenderEntry())
+        {
+            UpdateRenderEntry(position, rotation);
+        }
+        else if (m_drawStrands)
         {
             DrawStrands();
         }

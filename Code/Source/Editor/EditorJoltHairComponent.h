@@ -67,6 +67,8 @@ namespace JoltHair
         bool m_testSway = false;
         float m_swayAmplitude = 0.4f;
         float m_swayFrequency = 0.5f;
+        bool m_gpuRibbons = true;
+        float m_strandWidth = 0.004f;
 
         //! Rest-pose strands in entity-local space, as point pairs ready to draw.
         mutable AZStd::vector<AZ::Vector3> m_previewLines;

@@ -1,0 +1,102 @@
+/*
+ * Jolt Hair strand ribbons.
+ *
+ * Draws the strand positions Jolt's hair solver leaves on the GPU, without the
+ * geometry ever visiting the CPU. There is no vertex buffer: the draw is a plain
+ * linear draw of (segments * 6) vertices, and the vertex shader pulls everything it
+ * needs from two structured buffers using SV_VertexID -
+ *
+ *   m_segments   one uint2 per strand segment: the indices of its two end vertices
+ *                in m_positions. Built once on the CPU when the groom is created,
+ *                static thereafter.
+ *   m_positions  one float3 per render vertex, in hair-local space. Written by the
+ *                solver every frame; copied GPU-to-GPU into this buffer.
+ *
+ * Each segment becomes a camera-facing ribbon: two triangles spanning the segment,
+ * widened perpendicular to both the strand tangent and the view direction. Corner
+ * layout per segment (d = which end of the segment, s = which side of the ribbon):
+ *
+ *   vid % 6:   0      1      2      3      4      5
+ *   end   d:   0      1      0      0      1      1
+ *   side  s:  -1     -1     +1     +1     -1     +1
+ */
+
+#include <viewsrg_all.srgi>
+
+ShaderResourceGroup HairSrg : SRG_PerDraw
+{
+    StructuredBuffer<float3> m_positions;
+    StructuredBuffer<uint2> m_segments;
+    row_major float4x4 m_hairToWorld;
+    float4 m_color;
+    float m_halfWidth;
+}
+
+struct VSOutput
+{
+    float4 m_position : SV_Position;
+    float3 m_tangent : TANGENT;
+    float m_side : TEXCOORD0;
+};
+
+VSOutput MainVS(uint vertexId : SV_VertexID)
+{
+    const uint segmentIndex = vertexId / 6;
+    const uint corner = vertexId % 6;
+
+    // See the corner table above.
+    const uint end = (corner == 1 || corner == 4 || corner == 5) ? 1 : 0;
+    const float side = (corner == 2 || corner == 3 || corner == 5) ? 1.0 : -1.0;
+
+    const uint2 segment = HairSrg::m_segments[segmentIndex];
+    const float3 p0 = mul(HairSrg::m_hairToWorld, float4(HairSrg::m_positions[segment.x], 1.0)).xyz;
+    const float3 p1 = mul(HairSrg::m_hairToWorld, float4(HairSrg::m_positions[segment.y], 1.0)).xyz;
+
+    const float3 segmentVector = p1 - p0;
+    const float segmentLength = length(segmentVector);
+    // A degenerate segment (coincident points) gets an arbitrary tangent rather than
+    // a NaN that would poison the whole ribbon.
+    const float3 tangent = segmentLength > 1e-6 ? segmentVector / segmentLength : float3(0.0, 0.0, 1.0);
+
+    const float3 anchor = end == 0 ? p0 : p1;
+    const float3 toCamera = ViewSrg::m_worldPosition - anchor;
+    float3 ribbonSide = cross(tangent, toCamera);
+    const float ribbonSideLength = length(ribbonSide);
+    // Looking straight down the strand the cross product vanishes; any perpendicular
+    // will do, since the ribbon is edge-on anyway.
+    ribbonSide = ribbonSideLength > 1e-6
+        ? ribbonSide / ribbonSideLength
+        : (abs(tangent.z) < 0.9 ? normalize(cross(tangent, float3(0.0, 0.0, 1.0)))
+                                : normalize(cross(tangent, float3(1.0, 0.0, 0.0))));
+
+    const float3 worldPosition = anchor + ribbonSide * (side * HairSrg::m_halfWidth);
+
+    VSOutput OUT;
+    OUT.m_position = mul(ViewSrg::m_viewProjectionMatrix, float4(worldPosition, 1.0));
+    OUT.m_tangent = tangent;
+    OUT.m_side = side;
+    return OUT;
+}
+
+struct PSOutput
+{
+    float4 m_color : SV_Target0;
+};
+
+PSOutput MainPS(VSOutput input)
+{
+    // Kajiya-Kay-flavoured shading on the cheap: hair scatters most along the plane
+    // perpendicular to the fibre, so brightness follows sin of the angle between the
+    // tangent and the light. One hard-coded light; real lighting is a later
+    // milestone's problem.
+    const float3 lightDirection = normalize(float3(0.4, -0.3, 0.85));
+    const float tangentDotLight = dot(normalize(input.m_tangent), lightDirection);
+    const float sineTL = sqrt(saturate(1.0 - tangentDotLight * tangentDotLight));
+
+    // A touch of curvature across the ribbon so it reads as a cylinder, not a card.
+    const float acrossRibbon = 1.0 - 0.25 * input.m_side * input.m_side;
+
+    PSOutput OUT;
+    OUT.m_color = float4(HairSrg::m_color.rgb * (0.30 + 0.70 * sineTL) * acrossRibbon, HairSrg::m_color.a);
+    return OUT;
+}

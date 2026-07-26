@@ -46,6 +46,9 @@ ly_add_target(
             # than creating a second one and copying every strand across the bus.
             Gem::Atom_RHI.Public
             Gem::Atom_RHI_DX12.Interface
+            # RPI for milestone two: the feature processor that draws the strands from
+            # the GPU buffer, and the buffer system the positions are copied into.
+            Gem::Atom_RPI.Public
 )
 
 ly_add_target(

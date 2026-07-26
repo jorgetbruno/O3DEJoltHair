@@ -25,6 +25,8 @@ namespace JoltHair
                 ->Field("TestSway", &EditorJoltHairComponent::m_testSway)
                 ->Field("SwayAmplitude", &EditorJoltHairComponent::m_swayAmplitude)
                 ->Field("SwayFrequency", &EditorJoltHairComponent::m_swayFrequency)
+                ->Field("GpuRibbons", &EditorJoltHairComponent::m_gpuRibbons)
+                ->Field("StrandWidth", &EditorJoltHairComponent::m_strandWidth)
                 ;
 
             if (AZ::EditContext* editContext = serializeContext->GetEditContext())
@@ -44,6 +46,13 @@ namespace JoltHair
                         "Draw strands", "Draw the strands, in the viewport and in game mode.")
                     ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_debugColor,
                         "Debug colour", "Colour of the drawn strands.")
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_gpuRibbons,
+                        "GPU ribbons", "Render strands as shaded ribbons straight from the GPU simulation "
+                        "buffer. Off falls back to debug lines, which read the strands back every frame.")
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_strandWidth,
+                        "Strand width", "Full width of each rendered strand ribbon.")
+                        ->Attribute(AZ::Edit::Attributes::Min, 0.0005f)
+                        ->Attribute(AZ::Edit::Attributes::Suffix, " m")
                     ->DataElement(AZ::Edit::UIHandlers::Default, &EditorJoltHairComponent::m_testSway,
                         "Test sway", "Sway the scalp side to side in game mode, so the strands have "
                         "something to react to without wiring up input or animation.")
@@ -198,6 +207,7 @@ namespace JoltHair
             component->SetDrawStrands(m_drawStrands);
             component->SetDebugColor(m_debugColor);
             component->SetTestSway(m_testSway, m_swayAmplitude, m_swayFrequency);
+            component->SetRibbonRendering(m_gpuRibbons, m_strandWidth);
         }
     }
 } // namespace JoltHair

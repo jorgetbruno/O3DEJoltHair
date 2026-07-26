@@ -10,6 +10,7 @@
 
 #include <Clients/JoltHairComputeSystem.h>
 #include <Clients/JoltHairGroomBuilder.h>
+#include <Clients/JoltHairFeatureProcessor.h>
 
 namespace JPH
 {
@@ -66,6 +67,11 @@ namespace JoltHair
             m_swayAmplitude = amplitudeMeters;
             m_swayFrequency = frequencyHz;
         }
+        void SetRibbonRendering(bool gpuRibbons, float strandWidth)
+        {
+            m_gpuRibbons = gpuRibbons;
+            m_strandWidth = strandWidth;
+        }
 
         //! The compute system every hair instance shares. Owned by the module rather
         //! than by any one component: bringing up a second one would mean a second set
@@ -107,9 +113,22 @@ namespace JoltHair
         //! scene exists.
         JPH::PhysicsSystem* FindNativePhysicsSystem();
 
-        //! Reads the simulated strands back and draws them. Debug only - see the class
-        //! comment.
+        //! Reads the simulated strands back and draws them. The fallback when ribbon
+        //! rendering is off or unavailable - it stalls on a GPU readback every frame,
+        //! which is what the ribbon path exists to avoid.
         void DrawStrands();
+
+        //! Milestone two: draw from the GPU buffer through Atom. Registers this hair
+        //! with the feature processor (creating it on the scene if needed) and returns
+        //! true once the render entry exists. Retried per tick while the pieces it
+        //! needs (RPI scene, processed shader) may still be appearing.
+        bool TryCreateRenderEntry();
+        void ReleaseRenderEntry();
+
+        //! Pushes this frame's positions and transform to the renderer. On copy
+        //! failure the entry is torn down and the component falls back to debug lines
+        //! rather than drawing stale geometry forever.
+        void UpdateRenderEntry(const AZ::Vector3& hairPosition, const AZ::Quaternion& hairRotation);
 
         JoltHairGroomSettings m_groomSettings;
         AZ::Color m_debugColor = AZ::Color(0.9f, 0.75f, 0.35f, 1.0f);
@@ -131,5 +150,17 @@ namespace JoltHair
         //! Set when creation failed for a reason that will not change, so the failure
         //! is reported once instead of every tick.
         bool m_creationGaveUp = false;
+
+        //! Milestone two rendering: ribbons drawn straight from the GPU buffer.
+        bool m_gpuRibbons = true;
+        float m_strandWidth = 0.004f; //!< Full ribbon width in metres.
+
+        JoltHairFeatureProcessor* m_featureProcessor = nullptr;
+        JoltHairFeatureProcessor::HairRenderEntry* m_renderEntry = nullptr;
+        //! Ticks spent waiting for the scene / shader before giving up on ribbons.
+        //! The shader appears when the Asset Processor finishes the gem's assets,
+        //! which on a first run can genuinely take this long.
+        int m_ribbonSetupTicksRemaining = 600;
+        bool m_ribbonsGaveUp = false;
     };
 } // namespace JoltHair
