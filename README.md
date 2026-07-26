@@ -139,8 +139,8 @@ solver rather than of this gem:
   (still inert under an installed engine). All three now have regression cover or a
   message that names the failing step.
 
-**Milestone two — implemented, compiles, shader builds through the Asset Processor,
-not yet observed on screen:**
+**Milestone two — observed working in the editor (2026-07-26): five hair patches
+rendering as GPU ribbons at ~120 fps, strand data never touching the CPU:**
 
 - *GPU ribbon rendering.* `JoltHairFeatureProcessor` draws the strands straight from
   the GPU: after `Hair::Update` (which ends in `ExecuteAndWait`, leaving the queue idle
@@ -166,7 +166,7 @@ not yet observed on screen:**
 
 1. **This.** Device handoff, compute dispatch, physics coupling — proven, drawn as debug
    lines.
-2. **Implemented, pending visual confirmation.** Strands render from the GPU buffer as
+2. **Done and observed.** Strands render from the GPU buffer as
    shaded camera-facing ribbons via a feature processor and the auxgeom draw list; the
    debug-line readback is now only a fallback. Not yet done from the original plan:
    a dedicated material/pass (lighting is a hard-coded directional approximation),
