@@ -129,20 +129,15 @@ solver rather than of this gem:
   off a head), and that this module's Jolt factory has the hair types registered.
 - The gem builds and links against `Gem::Atom_RHI_DX12.Interface`.
 
-**Compiles and links, but has not been observed working:**
+**Proven in the editor (observed 2026-07-26, installed engine, DX12):**
 
-- The device handoff itself. An earlier revision of this README claimed it was proven;
-  it was not. The first attempt to enter game mode crashed *before* reaching it, in
-  `RegisterHair`, on this module's null `JPH::Factory::sInstance` — see
-  `JoltHairJoltRuntime.h`. That is fixed and covered by a test, but nothing has yet
-  reported back from `ComputeSystemDX12::Initialize` or `HairShaders::Init`, so treat
-  those as untested. `JoltHairComputeSystem::Init` reports which step failed.
-
-**Not yet verified — needs a running editor with a DX12 renderer:**
-
-- That strands actually simulate and collide on screen. Everything from the device
-  handoff onward needs a GPU, so no unit test reaches it. Open the demo level and press
-  Ctrl+G.
+- The full chain: Atom's device handed to Jolt's compute backend, the hair shaders
+  loaded, and strands simulating in game mode in the demo level. It took three rounds
+  to get here, each documented above and in the git history: this module's null
+  `JPH::Factory::sInstance` (crash), the undeployed `dxcompiler.dll` and shaders
+  (inert), and resolving those files against the executable instead of the gem's DLL
+  (still inert under an installed engine). All three now have regression cover or a
+  message that names the failing step.
 
 **Deliberately not done in this milestone:**
 
