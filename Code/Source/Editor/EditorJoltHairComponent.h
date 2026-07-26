@@ -75,5 +75,7 @@ namespace JoltHair
         mutable AZStd::vector<AZ::Vector3> m_previewLinesWorld; //!< Per-frame scratch.
         mutable AZ::Aabb m_previewBounds = AZ::Aabb::CreateNull();
         mutable bool m_previewDirty = true;
+        //! Frames to skip before retrying a preview whose mesh has not loaded yet.
+        mutable int m_previewRetryCountdown = 0;
     };
 } // namespace JoltHair

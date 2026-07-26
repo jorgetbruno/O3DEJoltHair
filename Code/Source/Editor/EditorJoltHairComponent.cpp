@@ -110,15 +110,33 @@ namespace JoltHair
 
     void EditorJoltHairComponent::RebuildPreview() const
     {
-        m_previewDirty = false;
         m_previewLines.clear();
         m_previewBounds = AZ::Aabb::CreateNull();
 
         // Gravity only shapes the sagged rest pose Jolt precomputes; the preview shows
         // the modelled pose, so a nominal downward vector is enough to build with.
         float maxDistanceSq = 0.0f;
-        JPH::Ref<JPH::HairSettings> hairSettings =
-            BuildProceduralGroom(m_groomSettings, AZ::Vector3(0.0f, 0.0f, -9.81f), maxDistanceSq);
+        JPH::Ref<JPH::HairSettings> hairSettings;
+        if (m_groomSettings.m_source == JoltHairGroomSource::EntityRenderMesh)
+        {
+            AZStd::vector<AZ::Vector3> meshVertices;
+            AZStd::vector<AZ::u32> meshIndices;
+            if (!GatherEntityRenderGeometry(GetEntityId(), meshVertices, meshIndices))
+            {
+                // The mesh asset has not loaded yet. Stay dirty so the next viewport
+                // frame tries again, but skip a few frames between attempts - building
+                // a groom is not free and the asset can take a while.
+                m_previewDirty = true;
+                m_previewRetryCountdown = 30;
+                return;
+            }
+            hairSettings = BuildGroomFromMesh(
+                m_groomSettings, AZ::Vector3(0.0f, 0.0f, -9.81f), meshVertices, meshIndices, maxDistanceSq);
+        }
+        else
+        {
+            hairSettings = BuildProceduralGroom(m_groomSettings, AZ::Vector3(0.0f, 0.0f, -9.81f), maxDistanceSq);
+        }
         if (hairSettings == nullptr)
         {
             return;
@@ -148,8 +166,10 @@ namespace JoltHair
         {
             return;
         }
-        if (m_previewDirty)
+        if (m_previewDirty && --m_previewRetryCountdown <= 0)
         {
+            m_previewDirty = false;
+            m_previewRetryCountdown = 0;
             RebuildPreview();
         }
         if (m_previewLines.empty())
@@ -174,8 +194,9 @@ namespace JoltHair
     AZ::Aabb EditorJoltHairComponent::GetEditorSelectionBoundsViewport(
         [[maybe_unused]] const AzFramework::ViewportInfo& viewportInfo)
     {
-        if (m_previewDirty)
+        if (m_previewDirty && m_previewRetryCountdown <= 0)
         {
+            m_previewDirty = false;
             RebuildPreview();
         }
         if (!m_previewBounds.IsValid())

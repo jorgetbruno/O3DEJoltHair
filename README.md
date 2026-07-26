@@ -84,10 +84,20 @@ static destruction.
 ## What is actually simulated
 
 There is no hair asset pipeline in O3DE, and writing one is a larger job than the
-simulation it would feed. So `JoltHairGroomBuilder` generates a groom from numbers: a
-rectangular scalp patch of two triangles, a grid of strands hanging from it, one joint,
-uniform skin weights. Enough to watch hair swing, collide and settle. Not a way to ship
-a character.
+simulation it would feed. So `JoltHairGroomBuilder` generates grooms, two ways:
+
+- **Procedural patch** — a rectangular scalp of two triangles, a grid of strands hanging
+  from it, one joint, uniform skin weights. Enough to watch hair swing, collide and
+  settle.
+- **Entity render mesh** (milestone three) — the entity's own render geometry, gathered
+  through `AzFramework::VisibleGeometryRequestBus` (the same bus the physics gem's mesh
+  collider bakes from), becomes the scalp. Strand roots are sampled uniformly by surface
+  area — deterministically, so a level grows the same fur every load — and each strand
+  grows out along its triangle's face normal; Jolt's gravity preload sags it from there.
+  Fur on anything with a Mesh component. The mesh asset loads asynchronously, so the
+  component retries until geometry appears, then gives up with a reason.
+
+Neither is a way to ship a character.
 
 Jolt's own sample loads a groom, a scalp mesh, a skeleton and per-vertex skin weights
 from binary assets, which is the shape the real thing takes.
@@ -104,6 +114,7 @@ from binary assets, which is the shape the real thing takes.
 | `Hair_Dense` | 576 strands, for cost rather than behaviour |
 | `Obstacle_ConvexBox` | a 1 m box with a **convex hull** collider |
 | `Hair_OverObstacle` | a wide patch draped over that box |
+| `FurryBall_MeshGroom` | a shader ball with 700 strands grown from its own render mesh |
 
 **Press Ctrl+G.** The viewport shows the rest pose only; nothing moves until game mode,
 because simulating needs the GPU compute path.
@@ -169,6 +180,12 @@ rendering as GPU ribbons at ~120 fps, strand data never touching the CPU:**
 2. **Done and observed.** Strands render from the GPU buffer as
    shaded camera-facing ribbons via a feature processor and the auxgeom draw list; the
    debug-line readback is now only a fallback. Not yet done from the original plan:
-   a dedicated material/pass (lighting is a hard-coded directional approximation),
-   and overlapping the physics compute with the frame (the copy still CPU-waits).
-3. Assets, an editor component mode, and skinning to a real skeleton.
+   a dedicated material/pass, and overlapping the physics compute with the frame (the
+   copy still CPU-waits).
+3. **In progress.** Done: scene-lit shading — the ribbon shader reads the scene's first
+   directional light from `SceneSrg` for direction and colour balance (never its lux
+   magnitude: the auxgeom pass draws *after* tonemapping, so physical intensities would
+   blow out — brightness stays display-referred), with the old hard-coded light as the
+   no-sun fallback; and grooms grown from any entity's render mesh (above). Still open:
+   DCC groom assets, skinning to a real skeleton (needs an EMotionFX actor), and the
+   compute/frame overlap (blocked on `Hair::Update` ending in `ExecuteAndWait`).

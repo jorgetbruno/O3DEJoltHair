@@ -253,4 +253,89 @@ namespace JoltHair
         EXPECT_EQ(RibbonVertexCount(pairs.size()), pairs.size() / 2 * 6);
     }
 
+    //! Grooms grown from a mesh: the milestone-three path that puts fur on anything
+    //! with a Mesh component.
+    class JoltHairMeshGroomTests : public JoltHairGroomTests
+    {
+    protected:
+        //! A unit quad in the XY plane, two CCW triangles, normal +Z.
+        static void MakeQuad(AZStd::vector<AZ::Vector3>& outVertices, AZStd::vector<AZ::u32>& outIndices)
+        {
+            outVertices = {
+                AZ::Vector3(0.0f, 0.0f, 0.0f), AZ::Vector3(1.0f, 0.0f, 0.0f),
+                AZ::Vector3(1.0f, 1.0f, 0.0f), AZ::Vector3(0.0f, 1.0f, 0.0f),
+            };
+            outIndices = { 0, 1, 2, 0, 2, 3 };
+        }
+
+        static JoltHairGroomSettings MeshGroom()
+        {
+            JoltHairGroomSettings settings = SmallGroom();
+            settings.m_source = JoltHairGroomSource::EntityRenderMesh;
+            settings.m_strandCount = 50;
+            return settings;
+        }
+    };
+
+    TEST_F(JoltHairMeshGroomTests, StrandsGrowFromTheSurfaceAlongItsNormal)
+    {
+        AZStd::vector<AZ::Vector3> vertices;
+        AZStd::vector<AZ::u32> indices;
+        MakeQuad(vertices, indices);
+
+        float maxDistanceSq = -1.0f;
+        JPH::Ref<JPH::HairSettings> hair =
+            BuildGroomFromMesh(MeshGroom(), DownwardGravity(), vertices, indices, maxDistanceSq);
+        ASSERT_NE(hair, nullptr);
+
+        EXPECT_EQ(hair->mRenderStrands.size(), 50u);
+        // The mesh is the scalp, verbatim.
+        EXPECT_EQ(hair->mScalpVertices.size(), 4u);
+        EXPECT_EQ(hair->mScalpTriangles.size(), 2u);
+        // Roots are sampled on the scalp itself, so the worst root-to-scalp distance
+        // Jolt reports must be ~0 - the "hair floats off the head" detector.
+        EXPECT_GE(maxDistanceSq, 0.0f);
+        EXPECT_LT(maxDistanceSq, 1.0e-6f);
+    }
+
+    TEST_F(JoltHairMeshGroomTests, TheSameMeshAlwaysGrowsTheSameGroom)
+    {
+        AZStd::vector<AZ::Vector3> vertices;
+        AZStd::vector<AZ::u32> indices;
+        MakeQuad(vertices, indices);
+
+        float maxDistanceSq = 0.0f;
+        JPH::Ref<JPH::HairSettings> first =
+            BuildGroomFromMesh(MeshGroom(), DownwardGravity(), vertices, indices, maxDistanceSq);
+        JPH::Ref<JPH::HairSettings> second =
+            BuildGroomFromMesh(MeshGroom(), DownwardGravity(), vertices, indices, maxDistanceSq);
+        ASSERT_NE(first, nullptr);
+        ASSERT_NE(second, nullptr);
+
+        // A level must grow the same fur every time it loads.
+        ASSERT_EQ(first->mRenderVertices.size(), second->mRenderVertices.size());
+        for (size_t i = 0; i < first->mRenderVertices.size(); ++i)
+        {
+            EXPECT_FLOAT_EQ(first->mRenderVertices[i].mPosition.x, second->mRenderVertices[i].mPosition.x);
+            EXPECT_FLOAT_EQ(first->mRenderVertices[i].mPosition.y, second->mRenderVertices[i].mPosition.y);
+            EXPECT_FLOAT_EQ(first->mRenderVertices[i].mPosition.z, second->mRenderVertices[i].mPosition.z);
+        }
+    }
+
+    TEST_F(JoltHairMeshGroomTests, AMeshWithNoAreaGrowsNothing)
+    {
+        // Three coincident points: triangles, but no surface.
+        AZStd::vector<AZ::Vector3> vertices = {
+            AZ::Vector3::CreateZero(), AZ::Vector3::CreateZero(), AZ::Vector3::CreateZero()
+        };
+        AZStd::vector<AZ::u32> indices = { 0, 1, 2 };
+
+        float maxDistanceSq = 0.0f;
+        EXPECT_EQ(BuildGroomFromMesh(MeshGroom(), DownwardGravity(), vertices, indices, maxDistanceSq), nullptr);
+
+        AZStd::vector<AZ::Vector3> empty;
+        AZStd::vector<AZ::u32> emptyIndices;
+        EXPECT_EQ(BuildGroomFromMesh(MeshGroom(), DownwardGravity(), empty, emptyIndices, maxDistanceSq), nullptr);
+    }
+
 } // namespace JoltHair

@@ -157,6 +157,11 @@ namespace JoltHair
 
         JoltHairFeatureProcessor* m_featureProcessor = nullptr;
         JoltHairFeatureProcessor::HairRenderEntry* m_renderEntry = nullptr;
+        //! Ticks spent waiting for the entity's render mesh to load before giving up
+        //! on a mesh-sourced groom. Mirrors the mesh collider's bake: the mesh asset
+        //! loads asynchronously and "not yet" is the normal first answer.
+        int m_meshWaitTicksRemaining = 600;
+
         //! Ticks spent waiting for the scene / shader before giving up on ribbons.
         //! The shader appears when the Asset Processor finishes the gem's assets,
         //! which on a first run can genuinely take this long.

@@ -22,6 +22,7 @@
  */
 
 #include <viewsrg_all.srgi>
+#include <scenesrg_all.srgi>
 
 ShaderResourceGroup HairSrg : SRG_PerDraw
 {
@@ -85,18 +86,43 @@ struct PSOutput
 
 PSOutput MainPS(VSOutput input)
 {
-    // Kajiya-Kay-flavoured shading on the cheap: hair scatters most along the plane
-    // perpendicular to the fibre, so brightness follows sin of the angle between the
-    // tangent and the light. One hard-coded light; real lighting is a later
-    // milestone's problem.
-    const float3 lightDirection = normalize(float3(0.4, -0.3, 0.85));
-    const float tangentDotLight = dot(normalize(input.m_tangent), lightDirection);
+    // Kajiya-Kay shading against the scene's own sun: hair scatters most along the
+    // plane perpendicular to the fibre, so brightness follows sin of the angle
+    // between the tangent and the light.
+    //
+    // Direction and hue come from the scene's first directional light; magnitude
+    // does not. The light's intensity is in physical lux, but the auxgeom pass this
+    // shader draws in runs after tonemapping, so lux would blow out by orders of
+    // magnitude - the brightness here stays display-referred and only the light's
+    // geometry and colour balance are taken from the scene.
+    float3 toLight = normalize(float3(0.4, -0.3, 0.85)); // fallback: a scene with no sun
+    float3 lightTint = float3(1.0, 1.0, 1.0);
+    if (SceneSrg::m_directionalLightCount > 0)
+    {
+        DirectionalLight light = SceneSrg::m_directionalLights[0];
+        toLight = -normalize(light.m_direction);
+        const float maxComponent = max(max(light.m_rgbIntensityLux.r, light.m_rgbIntensityLux.g),
+            max(light.m_rgbIntensityLux.b, 1e-6));
+        lightTint = light.m_rgbIntensityLux / maxComponent;
+    }
+
+    const float3 tangent = normalize(input.m_tangent);
+    const float tangentDotLight = dot(tangent, toLight);
     const float sineTL = sqrt(saturate(1.0 - tangentDotLight * tangentDotLight));
+
+    // A sheen term, also tangent-based: hair's specular streak follows the same
+    // sin(T, H) shape with a tighter falloff.
+    const float3 toCameraGuess = float3(0.0, 0.0, 1.0); // adequate for a sheen hint without a view vector
+    const float3 halfVector = normalize(toLight + toCameraGuess);
+    const float tangentDotHalf = dot(tangent, halfVector);
+    const float sheen = pow(sqrt(saturate(1.0 - tangentDotHalf * tangentDotHalf)), 24.0) * 0.25;
 
     // A touch of curvature across the ribbon so it reads as a cylinder, not a card.
     const float acrossRibbon = 1.0 - 0.25 * input.m_side * input.m_side;
 
     PSOutput OUT;
-    OUT.m_color = float4(HairSrg::m_color.rgb * (0.30 + 0.70 * sineTL) * acrossRibbon, HairSrg::m_color.a);
+    OUT.m_color = float4(
+        (HairSrg::m_color.rgb * (0.25 + 0.75 * sineTL) * acrossRibbon + sheen) * lightTint,
+        HairSrg::m_color.a);
     return OUT;
 }

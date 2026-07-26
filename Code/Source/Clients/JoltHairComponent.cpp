@@ -116,6 +116,7 @@ namespace JoltHair
         m_creationGaveUp = false;
         m_ribbonsGaveUp = false;
         m_ribbonSetupTicksRemaining = 600;
+        m_meshWaitTicksRemaining = 600;
     }
 
     int JoltHairComponent::GetTickOrder()
@@ -174,10 +175,34 @@ namespace JoltHair
             AZ::Vector3(worldGravity.GetX(), worldGravity.GetY(), worldGravity.GetZ()));
 
         float maxDistanceSq = 0.0f;
-        m_hairSettings = BuildProceduralGroom(m_groomSettings, localGravity, maxDistanceSq);
+        if (m_groomSettings.m_source == JoltHairGroomSource::EntityRenderMesh)
+        {
+            AZStd::vector<AZ::Vector3> meshVertices;
+            AZStd::vector<AZ::u32> meshIndices;
+            if (!GatherEntityRenderGeometry(GetEntityId(), meshVertices, meshIndices))
+            {
+                // The mesh asset loads asynchronously; not having geometry yet is the
+                // normal first answer. An entity with no mesh at all stops retrying
+                // eventually, with a reason.
+                if (--m_meshWaitTicksRemaining < 0)
+                {
+                    AZ_Warning("JoltHair", false,
+                        "Hair on entity '%s' is set to grow from the render mesh, but no render geometry ever "
+                        "appeared. Does the entity have a Mesh component?",
+                        GetEntity() ? GetEntity()->GetName().c_str() : "<unknown>");
+                    return CreateResult::Unusable;
+                }
+                return CreateResult::NotReadyYet;
+            }
+            m_hairSettings = BuildGroomFromMesh(m_groomSettings, localGravity, meshVertices, meshIndices, maxDistanceSq);
+        }
+        else
+        {
+            m_hairSettings = BuildProceduralGroom(m_groomSettings, localGravity, maxDistanceSq);
+        }
         if (m_hairSettings == nullptr)
         {
-            // BuildProceduralGroom has already said what was wrong with the settings.
+            // The builder has already said what was wrong with the settings.
             return CreateResult::Unusable;
         }
         m_hairSettings->InitCompute(computeSystem.GetComputeSystem());

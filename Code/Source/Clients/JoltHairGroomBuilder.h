@@ -11,6 +11,13 @@
 
 namespace JoltHair
 {
+    //! Where a groom's strands come from.
+    enum class JoltHairGroomSource : AZ::u8
+    {
+        ProceduralPatch = 0, //!< A rectangular patch described by numbers.
+        EntityRenderMesh,    //!< Grown from the entity's own render mesh, along its normals.
+    };
+
     //! A rectangular patch of hair, described by numbers rather than by an asset.
     //!
     //! Jolt's own hair sample loads a groom, a scalp mesh, a skeleton and per-vertex
@@ -23,6 +30,17 @@ namespace JoltHair
         AZ_CLASS_ALLOCATOR(JoltHairGroomSettings, AZ::SystemAllocator);
         AZ_TYPE_INFO(JoltHairGroomSettings, "{9E4C1A73-5D82-4F16-B0A9-6C3E8D2F5714}");
         static void Reflect(AZ::ReflectContext* context);
+
+        //! Edit-context helpers: each source only shows the fields it reads.
+        AZ::Crc32 GetPatchVisibility() const;
+        AZ::Crc32 GetMeshVisibility() const;
+
+        JoltHairGroomSource m_source = JoltHairGroomSource::ProceduralPatch;
+
+        //! Strands to grow when the source is a render mesh, sampled uniformly by
+        //! surface area. Deterministic: the same mesh and count always give the same
+        //! groom.
+        AZ::u32 m_strandCount = 400;
 
         //! Size of the scalp patch the strands grow from, in metres.
         AZ::Vector2 m_scalpSize = AZ::Vector2(0.2f, 0.2f);
@@ -61,4 +79,23 @@ namespace JoltHair
     //!        from the same rectangle.
     JPH::Ref<JPH::HairSettings> BuildProceduralGroom(
         const JoltHairGroomSettings& settings, const AZ::Vector3& gravity, float& outMaxDistanceSqHairToScalp);
+
+    //! Grows a groom from a triangle mesh: the mesh itself becomes the scalp, strand
+    //! roots are sampled uniformly by area across its surface (deterministically), and
+    //! each strand grows outward along its triangle's face normal - the solver's
+    //! gravity preload then sags it. Vertices and indices are in entity-local space.
+    //! Returns null (and warns) for a mesh with no area or settings with no strands.
+    JPH::Ref<JPH::HairSettings> BuildGroomFromMesh(
+        const JoltHairGroomSettings& settings,
+        const AZ::Vector3& gravity,
+        const AZStd::vector<AZ::Vector3>& vertices,
+        const AZStd::vector<AZ::u32>& indices,
+        float& outMaxDistanceSqHairToScalp);
+
+    //! The entity's render geometry, merged into one entity-local vertex/index list
+    //! through AzFramework::VisibleGeometryRequestBus - the same bus the physics gem's
+    //! mesh collider bakes from. False while the mesh asset has not loaded yet, which
+    //! is the normal state during the first ticks of a level.
+    bool GatherEntityRenderGeometry(
+        const AZ::EntityId& entityId, AZStd::vector<AZ::Vector3>& outVertices, AZStd::vector<AZ::u32>& outIndices);
 } // namespace JoltHair
