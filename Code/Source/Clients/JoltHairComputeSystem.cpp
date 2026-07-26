@@ -1,0 +1,128 @@
+#include <Clients/JoltHairComputeSystem.h>
+
+#include <AzCore/Debug/Trace.h>
+
+#include <Atom/RHI/Factory.h>
+#include <Atom/RHI/RHISystemInterface.h>
+
+#if defined(AZ_PLATFORM_WINDOWS)
+#include <Atom/RHI.Interface/DX12/RHIDX12Interface.h>
+#endif
+
+#include <Jolt/Compute/DX12/ComputeSystemDX12.h>
+#include <Jolt/Physics/Hair/RegisterHair.h>
+
+namespace JoltHair
+{
+    JoltHairComputeSystem::~JoltHairComputeSystem()
+    {
+        Shutdown();
+    }
+
+    void* JoltHairComputeSystem::FindAtomD3D12Device(AZStd::string& outFailureReason)
+    {
+#if defined(AZ_PLATFORM_WINDOWS) && defined(JPH_USE_DX12)
+        auto* rhiSystem = AZ::RHI::RHISystemInterface::Get();
+        if (rhiSystem == nullptr)
+        {
+            outFailureReason = "no RHI is running (a headless server or a tool without a renderer)";
+            return nullptr;
+        }
+
+        AZ::RHI::Device* device = rhiSystem->GetDevice();
+        if (device == nullptr)
+        {
+            outFailureReason = "the RHI has no device";
+            return nullptr;
+        }
+
+        // Only the DX12 RHI answers this. Asking a Vulkan device for a D3D12 handle is
+        // not a question with an answer, so the RHI's own name is checked first rather
+        // than casting and hoping.
+        if (!AZ::RHI::Factory::IsReady())
+        {
+            outFailureReason = "the RHI factory is not ready";
+            return nullptr;
+        }
+        const AZ::Name apiName = AZ::RHI::Factory::Get().GetName();
+        if (apiName != AZ::Name("dx12"))
+        {
+            outFailureReason =
+                AZStd::string::format("Atom is running the '%s' RHI; only DirectX 12 is wired up", apiName.GetCStr());
+            return nullptr;
+        }
+
+        ID3D12Device5* nativeDevice = AZ::DX12::GetDeviceNativeHandle(*device);
+        if (nativeDevice == nullptr)
+        {
+            outFailureReason = "the DX12 RHI returned a null device";
+            return nullptr;
+        }
+        return nativeDevice;
+#else
+        outFailureReason = "built without Jolt's DirectX 12 compute backend";
+        return nullptr;
+#endif
+    }
+
+    bool JoltHairComputeSystem::Init()
+    {
+        if (m_initAttempted)
+        {
+            return IsReady();
+        }
+        m_initAttempted = true;
+
+#if defined(AZ_PLATFORM_WINDOWS) && defined(JPH_USE_DX12)
+        void* nativeDevice = FindAtomD3D12Device(m_failureReason);
+        if (nativeDevice == nullptr)
+        {
+            return false;
+        }
+
+        // Hair types are not registered by RegisterTypes: Jolt keeps the hair system
+        // opt-in while it is still in development, so this has to be asked for.
+        JPH::RegisterHair();
+
+        JPH::Ref<JPH::ComputeSystemDX12> computeSystem = new JPH::ComputeSystemDX12();
+        JPH::ComputeSystemResult result;
+        if (!computeSystem->Initialize(static_cast<ID3D12Device*>(nativeDevice), result) || result.HasError())
+        {
+            m_failureReason = AZStd::string::format(
+                "Jolt could not start its DirectX 12 compute backend on Atom's device: %s",
+                result.HasError() ? result.GetError().c_str() : "unknown error");
+            return false;
+        }
+
+        JPH::ComputeQueueResult queueResult = computeSystem->CreateComputeQueue();
+        if (queueResult.HasError())
+        {
+            m_failureReason =
+                AZStd::string::format("Jolt could not create a compute queue: %s", queueResult.GetError().c_str());
+            return false;
+        }
+
+        // Shaders load from Jolt's precompiled DXIL, so this is where a Jolt version
+        // whose shaders do not match its C++ side would surface.
+        m_hairShaders.Init(computeSystem);
+
+        m_computeSystem = computeSystem;
+        m_computeQueue = queueResult.Get();
+        return true;
+#else
+        m_failureReason = "built without Jolt's DirectX 12 compute backend";
+        return false;
+#endif
+    }
+
+    void JoltHairComputeSystem::Shutdown()
+    {
+        // Order matters: the shaders and the queue were created by the compute system
+        // and hold device resources, so they go first.
+        m_hairShaders = JPH::HairShaders();
+        m_computeQueue = nullptr;
+        m_computeSystem = nullptr;
+        m_initAttempted = false;
+        m_failureReason.clear();
+    }
+} // namespace JoltHair

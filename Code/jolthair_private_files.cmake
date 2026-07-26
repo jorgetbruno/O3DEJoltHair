@@ -1,0 +1,10 @@
+set(FILES
+    Source/Clients/JoltHairAllocator.cpp
+    Source/Clients/JoltHairAllocator.h
+    Source/Clients/JoltHairComponent.cpp
+    Source/Clients/JoltHairComponent.h
+    Source/Clients/JoltHairComputeSystem.cpp
+    Source/Clients/JoltHairComputeSystem.h
+    Source/Clients/JoltHairGroomBuilder.cpp
+    Source/Clients/JoltHairGroomBuilder.h
+)

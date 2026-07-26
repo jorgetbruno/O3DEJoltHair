@@ -1,0 +1,91 @@
+#pragma once
+
+#include <AzCore/Component/Component.h>
+#include <AzCore/Component/TickBus.h>
+#include <AzCore/Component/TransformBus.h>
+#include <AzCore/Math/Color.h>
+#include <AzCore/std/smart_ptr/unique_ptr.h>
+
+#include <AzFramework/Physics/Common/PhysicsTypes.h>
+
+#include <Clients/JoltHairComputeSystem.h>
+#include <Clients/JoltHairGroomBuilder.h>
+
+namespace JPH
+{
+    class Hair;
+    class HairSettings;
+    class PhysicsSystem;
+} // namespace JPH
+
+namespace JoltHair
+{
+    //! A patch of simulated hair attached to an entity.
+    //!
+    //! This is the first milestone of the hair gem, and it is deliberately narrow: it
+    //! proves the parts that were unknown - handing Atom's D3D12 device to Jolt, running
+    //! the hair compute shaders against the physics gem's scene, and getting strand
+    //! positions back - and draws the result as debug lines.
+    //!
+    //! Drawing through the debug renderer means reading every strand back from the GPU
+    //! each frame, which is the one thing GPU hair exists to avoid. That is the point of
+    //! stopping here: the simulation can be judged before any of the Atom rendering work
+    //! is written, and the readback is exactly what the next milestone deletes when the
+    //! render positions buffer is bound into a pass instead.
+    class JoltHairComponent
+        : public AZ::Component
+        , private AZ::TickBus::Handler
+    {
+    public:
+        AZ_COMPONENT(JoltHairComponent, "{4A7D2E81-6B35-4C09-9F1A-8D5E2B7C3046}");
+
+        static void Reflect(AZ::ReflectContext* context);
+        static void GetProvidedServices(AZ::ComponentDescriptor::DependencyArrayType& provided);
+        static void GetIncompatibleServices(AZ::ComponentDescriptor::DependencyArrayType& incompatible);
+        static void GetRequiredServices(AZ::ComponentDescriptor::DependencyArrayType& required);
+
+        JoltHairComponent();
+        ~JoltHairComponent() override;
+
+        //! The compute system every hair instance shares. Owned by the module rather
+        //! than by any one component: bringing up a second one would mean a second set
+        //! of compiled shaders and a second queue on the same device.
+        static JoltHairComputeSystem& GetSharedComputeSystem();
+
+    protected:
+        // AZ::Component
+        void Activate() override;
+        void Deactivate() override;
+
+        // AZ::TickBus
+        void OnTick(float deltaTime, AZ::ScriptTimePoint time) override;
+        int GetTickOrder() override;
+
+    private:
+        //! Builds the groom and the native hair instance. Returns false when the compute
+        //! system is unavailable or the groom settings are unusable, in which case the
+        //! component stays inert rather than retrying every frame.
+        bool CreateHair();
+        void DestroyHair();
+
+        //! The physics gem's native system for this entity's scene, or null before the
+        //! scene exists.
+        JPH::PhysicsSystem* FindNativePhysicsSystem();
+
+        //! Reads the simulated strands back and draws them. Debug only - see the class
+        //! comment.
+        void DrawStrands();
+
+        JoltHairGroomSettings m_groomSettings;
+        AZ::Color m_debugColor = AZ::Color(0.9f, 0.75f, 0.35f, 1.0f);
+        bool m_drawStrands = true;
+
+        JPH::Ref<JPH::HairSettings> m_hairSettings;
+        AZStd::unique_ptr<JPH::Hair> m_hair;
+        AzPhysics::SceneHandle m_sceneHandle = AzPhysics::InvalidSceneHandle;
+
+        //! Set once creation has been attempted, successfully or not, so a groom that
+        //! cannot be built is reported once instead of every tick.
+        bool m_creationAttempted = false;
+    };
+} // namespace JoltHair

@@ -1,0 +1,32 @@
+{
+    "gem_name": "JoltHair",
+    "version": "0.1.0",
+    "display_name": "Jolt Hair",
+    "license": "MIT",
+    "license_url": "https://opensource.org/licenses/MIT",
+    "origin": "O3DE Community",
+    "origin_url": "https://github.com/o3de/o3de",
+    "type": "Code",
+    "summary": "GPU strand-based hair simulation using Jolt's hair solver, running on Atom's DirectX 12 device. Requires the JoltPhysics gem. Experimental: the solver is work in progress upstream and only the DX12 backend is wired.",
+    "canonical_tags": [
+        "Gem"
+    ],
+    "user_tags": [
+        "Physics",
+        "Simulation",
+        "Jolt",
+        "Hair",
+        "GPU",
+        "Experimental"
+    ],
+    "platforms": [],
+    "icon_path": "preview.png",
+    "requirements": "Requires the JoltPhysics gem and Atom running on the DirectX 12 RHI. Has no effect on other physics backends, and disables itself on other RHIs.",
+    "documentation_url": "https://jrouwe.github.io/JoltPhysics/",
+    "dependencies": [
+        "JoltPhysics"
+    ],
+    "repo_uri": "",
+    "compatible_engines": [],
+    "engine_api_dependencies": []
+}

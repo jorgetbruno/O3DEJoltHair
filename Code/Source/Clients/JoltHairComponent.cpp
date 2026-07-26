@@ -1,0 +1,268 @@
+#include <Clients/JoltHairComponent.h>
+
+#include <AzCore/Component/Entity.h>
+#include <AzCore/Debug/Trace.h>
+#include <AzCore/Serialization/EditContext.h>
+#include <AzCore/Serialization/SerializeContext.h>
+
+#include <AzFramework/Entity/EntityDebugDisplayBus.h>
+#include <AzFramework/Physics/PhysicsScene.h>
+#include <AzFramework/Physics/PhysicsSystem.h>
+#include <AzFramework/Physics/SystemBus.h>
+
+#include <JoltPhysics/JoltPhysicsBus.h>
+
+#include <Jolt/Physics/Hair/Hair.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+
+namespace JoltHair
+{
+    namespace
+    {
+        //! Jolt's own object layer for moving bodies. Hair collides against the world
+        //! rather than being collided with, so it only needs a layer to test against.
+        constexpr AZ::u32 DefaultCollisionLayerIndex = 0;
+    }
+
+    JoltHairComputeSystem& JoltHairComponent::GetSharedComputeSystem()
+    {
+        static JoltHairComputeSystem computeSystem;
+        return computeSystem;
+    }
+
+    JoltHairComponent::JoltHairComponent() = default;
+
+    JoltHairComponent::~JoltHairComponent()
+    {
+        DestroyHair();
+    }
+
+    void JoltHairComponent::Reflect(AZ::ReflectContext* context)
+    {
+        JoltHairGroomSettings::Reflect(context);
+
+        if (auto* serializeContext = azrtti_cast<AZ::SerializeContext*>(context))
+        {
+            serializeContext->Class<JoltHairComponent, AZ::Component>()
+                ->Version(1)
+                ->Field("GroomSettings", &JoltHairComponent::m_groomSettings)
+                ->Field("DrawStrands", &JoltHairComponent::m_drawStrands)
+                ->Field("DebugColor", &JoltHairComponent::m_debugColor)
+                ;
+
+            if (AZ::EditContext* editContext = serializeContext->GetEditContext())
+            {
+                editContext->Class<JoltHairComponent>(
+                    "Jolt Hair (experimental)",
+                    "GPU strand simulation using Jolt's hair solver. Requires the DirectX 12 renderer; "
+                    "strands are drawn as debug lines, which reads them back from the GPU every frame.")
+                    ->ClassElement(AZ::Edit::ClassElements::EditorData, "")
+                        ->Attribute(AZ::Edit::Attributes::AppearsInAddComponentMenu, AZ_CRC_CE("Game"))
+                        ->Attribute(AZ::Edit::Attributes::Category, "Jolt Physics")
+                        ->Attribute(AZ::Edit::Attributes::AutoExpand, true)
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &JoltHairComponent::m_groomSettings,
+                        "Groom", "The patch of hair to simulate.")
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &JoltHairComponent::m_drawStrands,
+                        "Draw strands", "Draw the simulated strands as debug lines.")
+                    ->DataElement(AZ::Edit::UIHandlers::Default, &JoltHairComponent::m_debugColor,
+                        "Debug colour", "Colour of the debug strands.")
+                    ;
+            }
+        }
+    }
+
+    void JoltHairComponent::GetProvidedServices(AZ::ComponentDescriptor::DependencyArrayType& provided)
+    {
+        provided.push_back(AZ_CRC_CE("JoltHairService"));
+    }
+
+    void JoltHairComponent::GetIncompatibleServices(AZ::ComponentDescriptor::DependencyArrayType& incompatible)
+    {
+        incompatible.push_back(AZ_CRC_CE("JoltHairService"));
+    }
+
+    void JoltHairComponent::GetRequiredServices(AZ::ComponentDescriptor::DependencyArrayType& required)
+    {
+        required.push_back(AZ_CRC_CE("TransformService"));
+    }
+
+    void JoltHairComponent::Activate()
+    {
+        AZ::TickBus::Handler::BusConnect();
+    }
+
+    void JoltHairComponent::Deactivate()
+    {
+        AZ::TickBus::Handler::BusDisconnect();
+        DestroyHair();
+        m_creationAttempted = false;
+    }
+
+    int JoltHairComponent::GetTickOrder()
+    {
+        // After physics: the hair collides against the bodies as they ended the frame,
+        // and follows a head that has already moved.
+        return AZ::TICK_PHYSICS + 1;
+    }
+
+    JPH::PhysicsSystem* JoltHairComponent::FindNativePhysicsSystem()
+    {
+        if (m_sceneHandle == AzPhysics::InvalidSceneHandle)
+        {
+            Physics::DefaultWorldBus::BroadcastResult(
+                m_sceneHandle, &Physics::DefaultWorldRequests::GetDefaultSceneHandle);
+        }
+        if (m_sceneHandle == AzPhysics::InvalidSceneHandle)
+        {
+            return nullptr;
+        }
+
+        // Through the physics gem's bus rather than by casting a scene pointer: the bus
+        // hands back null when the scene belongs to a different backend, so this gem
+        // does no harm in a project not running Jolt.
+        JPH::PhysicsSystem* physicsSystem = nullptr;
+        JoltPhysics::JoltPhysicsSystemRequestBus::BroadcastResult(
+            physicsSystem, &JoltPhysics::JoltPhysicsSystemRequests::GetNativePhysicsSystem, m_sceneHandle);
+        return physicsSystem;
+    }
+
+    bool JoltHairComponent::CreateHair()
+    {
+        JoltHairComputeSystem& computeSystem = GetSharedComputeSystem();
+        if (!computeSystem.Init())
+        {
+            AZ_Warning("JoltHair", false,
+                "Hair on entity '%s' is inactive: %s.",
+                GetEntity() ? GetEntity()->GetName().c_str() : "<unknown>", computeSystem.GetFailureReason().c_str());
+            return false;
+        }
+
+        JPH::PhysicsSystem* physicsSystem = FindNativePhysicsSystem();
+        if (physicsSystem == nullptr)
+        {
+            // No warning: the scene may simply not exist yet, and the caller retries.
+            return false;
+        }
+
+        AZ::Transform worldTransform = AZ::Transform::CreateIdentity();
+        AZ::TransformBus::EventResult(worldTransform, GetEntityId(), &AZ::TransformBus::Events::GetWorldTM);
+
+        // Gravity is handed over in the hair's own space so Jolt can precompute the
+        // sagged rest pose the strands are driven towards.
+        const JPH::Vec3 worldGravity = physicsSystem->GetGravity();
+        const AZ::Vector3 localGravity = worldTransform.GetRotation().GetInverseFull().TransformVector(
+            AZ::Vector3(worldGravity.GetX(), worldGravity.GetY(), worldGravity.GetZ()));
+
+        float maxDistanceSq = 0.0f;
+        m_hairSettings = BuildProceduralGroom(m_groomSettings, localGravity, maxDistanceSq);
+        if (m_hairSettings == nullptr)
+        {
+            return false;
+        }
+        m_hairSettings->InitCompute(computeSystem.GetComputeSystem());
+
+        const AZ::Vector3 position = worldTransform.GetTranslation();
+        const AZ::Quaternion rotation = worldTransform.GetRotation();
+        m_hair = AZStd::make_unique<JPH::Hair>(
+            m_hairSettings,
+            JPH::RVec3(position.GetX(), position.GetY(), position.GetZ()),
+            JPH::Quat(rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()),
+            static_cast<JPH::ObjectLayer>(DefaultCollisionLayerIndex));
+        m_hair->Init(computeSystem.GetComputeSystem());
+        return true;
+    }
+
+    void JoltHairComponent::DestroyHair()
+    {
+        m_hair.reset();
+        m_hairSettings = nullptr;
+        m_sceneHandle = AzPhysics::InvalidSceneHandle;
+    }
+
+    void JoltHairComponent::OnTick(float deltaTime, [[maybe_unused]] AZ::ScriptTimePoint time)
+    {
+        if (m_hair == nullptr)
+        {
+            // One attempt per activation for the things that will not change (no DX12
+            // device, an unusable groom); the scene not existing yet is retried, which
+            // CreateHair signals by returning false without having warned.
+            if (m_creationAttempted)
+            {
+                return;
+            }
+            if (!CreateHair())
+            {
+                m_creationAttempted = GetSharedComputeSystem().Init() == false || m_hairSettings == nullptr;
+                return;
+            }
+        }
+
+        JPH::PhysicsSystem* physicsSystem = FindNativePhysicsSystem();
+        if (physicsSystem == nullptr)
+        {
+            return;
+        }
+
+        AZ::Transform worldTransform = AZ::Transform::CreateIdentity();
+        AZ::TransformBus::EventResult(worldTransform, GetEntityId(), &AZ::TransformBus::Events::GetWorldTM);
+        const AZ::Vector3 position = worldTransform.GetTranslation();
+        const AZ::Quaternion rotation = worldTransform.GetRotation();
+        m_hair->SetPosition(JPH::RVec3(position.GetX(), position.GetY(), position.GetZ()));
+        m_hair->SetRotation(JPH::Quat(rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()));
+
+        // The single scalp joint sits at the hair's own origin, so both the joint-to-hair
+        // transform and the joint matrix are identity. A skinned character would pass its
+        // head joint here instead.
+        const JPH::Mat44 jointToHair = JPH::Mat44::sIdentity();
+        const JPH::Mat44 jointMatrix = JPH::Mat44::sIdentity();
+
+        JoltHairComputeSystem& computeSystem = GetSharedComputeSystem();
+        m_hair->Update(
+            deltaTime, jointToHair, &jointMatrix, *physicsSystem, computeSystem.GetHairShaders(),
+            computeSystem.GetComputeSystem(), computeSystem.GetComputeQueue());
+
+        if (m_drawStrands)
+        {
+            DrawStrands();
+        }
+    }
+
+    void JoltHairComponent::DrawStrands()
+    {
+        AzFramework::DebugDisplayRequestBus::BusPtr debugDisplayBus;
+        AzFramework::DebugDisplayRequestBus::Bind(
+            debugDisplayBus, AzFramework::g_defaultSceneEntityDebugDisplayId);
+        auto* debugDisplay = AzFramework::DebugDisplayRequestBus::FindFirstHandler(debugDisplayBus);
+        if (debugDisplay == nullptr)
+        {
+            return;
+        }
+
+        // Stalls until the GPU is done and copies every strand back. Only defensible
+        // because this milestone has no renderer for the positions yet.
+        JoltHairComputeSystem& computeSystem = GetSharedComputeSystem();
+        m_hair->ReadBackGPUState(computeSystem.GetComputeQueue());
+        m_hair->LockReadBackBuffers();
+
+        const JPH::Float3* renderPositions = m_hair->GetRenderPositions();
+        if (renderPositions != nullptr)
+        {
+            const JPH::RMat44 hairToWorld = m_hair->GetWorldTransform();
+            debugDisplay->SetColor(m_debugColor);
+
+            for (const JPH::HairSettings::RStrand& strand : m_hairSettings->mRenderStrands)
+            {
+                for (JPH::uint32 vertex = strand.mStartVtx; vertex + 1 < strand.mEndVtx; ++vertex)
+                {
+                    const JPH::Vec3 from = hairToWorld * JPH::Vec3(renderPositions[vertex]);
+                    const JPH::Vec3 to = hairToWorld * JPH::Vec3(renderPositions[vertex + 1]);
+                    debugDisplay->DrawLine(
+                        AZ::Vector3(from.GetX(), from.GetY(), from.GetZ()),
+                        AZ::Vector3(to.GetX(), to.GetY(), to.GetZ()));
+                }
+            }
+        }
+
+        m_hair->UnlockReadBackBuffers();
+    }
+} // namespace JoltHair

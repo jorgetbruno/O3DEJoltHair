@@ -1,0 +1,84 @@
+#pragma once
+
+#include <AzCore/std/string/string.h>
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Core/Reference.h>
+#include <Jolt/Compute/ComputeSystem.h>
+#include <Jolt/Physics/Hair/HairShaders.h>
+
+namespace JoltHair
+{
+    //! Runs Jolt's hair compute shaders on Atom's graphics device.
+    //!
+    //! Jolt's DX12 compute backend takes an existing ID3D12Device rather than creating
+    //! one, which is what makes this possible at all: Atom publishes its device through
+    //! AZ::DX12::GetDeviceNativeHandle, and the two then share it. A second device would
+    //! mean copying every simulated strand across the PCI bus each frame to render it.
+    //!
+    //! One instance is enough for a process - the compute system and the compiled
+    //! shaders are stateless with respect to any individual head of hair, and Jolt
+    //! documents HairShaders as shareable - so this is owned by the gem's system
+    //! component and handed to each hair instance.
+    //!
+    //! Initialization is deliberately lazy and failure is expected, not exceptional:
+    //! O3DE also ships a Vulkan RHI, and a project running it (or a headless server
+    //! running no RHI at all) has no D3D12 device to lend. In that case IsReady() stays
+    //! false, the gem does nothing, and the reason is reported once.
+    class JoltHairComputeSystem
+    {
+    public:
+        JoltHairComputeSystem() = default;
+        ~JoltHairComputeSystem();
+
+        JoltHairComputeSystem(const JoltHairComputeSystem&) = delete;
+        JoltHairComputeSystem& operator=(const JoltHairComputeSystem&) = delete;
+
+        //! Brings up the compute system on Atom's device and loads the hair shaders.
+        //! Safe to call repeatedly; only the first call does the work, and a failed
+        //! attempt is not retried (a missing RHI does not appear later).
+        bool Init();
+
+        //! Releases the queue, shaders and compute system. Must happen before Atom tears
+        //! its device down, so the gem's system component does it on Deactivate.
+        void Shutdown();
+
+        bool IsReady() const
+        {
+            return m_computeSystem != nullptr;
+        }
+
+        //! Why Init() failed, for reporting once rather than per frame.
+        const AZStd::string& GetFailureReason() const
+        {
+            return m_failureReason;
+        }
+
+        JPH::ComputeSystem* GetComputeSystem() const
+        {
+            return m_computeSystem;
+        }
+
+        JPH::ComputeQueue* GetComputeQueue() const
+        {
+            return m_computeQueue;
+        }
+
+        const JPH::HairShaders& GetHairShaders() const
+        {
+            return m_hairShaders;
+        }
+
+    private:
+        //! Atom's D3D12 device, or null when it is not running the DX12 RHI. Kept
+        //! separate from Init() so the "wrong RHI" case reads as a plain answer rather
+        //! than a failure deep in setup.
+        static void* FindAtomD3D12Device(AZStd::string& outFailureReason);
+
+        JPH::Ref<JPH::ComputeSystem> m_computeSystem;
+        JPH::Ref<JPH::ComputeQueue> m_computeQueue;
+        JPH::HairShaders m_hairShaders;
+        AZStd::string m_failureReason;
+        bool m_initAttempted = false;
+    };
+} // namespace JoltHair
