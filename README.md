@@ -39,22 +39,29 @@ the PCI bus each frame to render it.
 expected, not exceptional: O3DE also ships a Vulkan RHI, and a project running it has no
 D3D12 device to lend. In that case the gem reports why once and does nothing.
 
-### Files it needs beside the executable
+### Files it needs beside the gem's DLL
 
 Two, and the build deploys both — neither is in place by default, and missing either
-leaves the gem inert with a message naming the file:
+leaves the gem inert with a message naming the file and both places it looked:
 
 - **`JoltHairShaders/*.dxil`** — Jolt's precompiled compute shaders. `ComputeSystem`
   has *no* default shader loader (it asserts "Override this function"), and the shaders
   live in the fetched Jolt source tree, which a shipped binary cannot read from.
 - **`dxcompiler.dll`** — Jolt compiles nothing at runtime, but reads the shaders'
   reflection data through DXC to work out their binding slots. O3DE ships the DLL only
-  under `bin/.../Builders`, which is not on the executable's search path, so Jolt's
-  `LoadLibraryA("dxcompiler.dll")` fails and the backend refuses to start.
+  under `bin/.../Builders`, which is not on any search path Jolt's
+  `LoadLibraryA("dxcompiler.dll")` consults.
 
-Both are copied by `ly_add_target_files` in the gem's `CMakeLists.txt`. A missing source
-for either is a configure-time **warning**, never an error — this gem is an experiment
-and should not be able to stop a project building.
+Both are copied by `ly_add_target_files` in the gem's `CMakeLists.txt`, and resolved at
+runtime **relative to the gem's own DLL, not the executable**. The distinction is load-
+bearing: with an installed engine, the editor runs from the engine's `bin` while gem
+modules load from the project's, so anything resolved against the executable looks in a
+folder this gem never deploys to — which is exactly how the first attempt failed. The
+DLL is pre-loaded by absolute path so that Jolt's own relative `LoadLibraryA` finds it
+already in the process.
+
+A missing source for either is a configure-time **warning**, never an error — this gem
+is an experiment and should not be able to stop a project building.
 
 ### Jolt's globals are per module
 

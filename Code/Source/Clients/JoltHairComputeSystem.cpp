@@ -2,6 +2,8 @@
 
 #include <AzCore/Debug/Trace.h>
 #include <AzCore/IO/FileIO.h>
+#include <AzCore/PlatformIncl.h>
+#include <AzCore/std/string/conversions.h>
 #include <AzCore/IO/Path/Path.h>
 #include <AzCore/IO/SystemFile.h>
 #include <AzCore/Utils/Utils.h>
@@ -70,20 +72,90 @@ namespace JoltHair
 #endif
     }
 
+    AZ::IO::FixedMaxPath JoltHairComputeSystem::GetThisModuleDirectory()
+    {
+#if defined(AZ_PLATFORM_WINDOWS)
+        // The module containing this function, which is the gem DLL (or, monolithic,
+        // the executable - in which case this degenerates to the executable directory
+        // and is still right).
+        HMODULE thisModule = nullptr;
+        if (GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(&JoltHairComputeSystem::GetThisModuleDirectory), &thisModule))
+        {
+            wchar_t modulePathW[AZ::IO::MaxPathLength] = {};
+            if (GetModuleFileNameW(thisModule, modulePathW, AZ::IO::MaxPathLength) > 0)
+            {
+                AZStd::string modulePath;
+                AZStd::to_string(modulePath, modulePathW);
+                return AZ::IO::FixedMaxPath(modulePath).ParentPath();
+            }
+        }
+#endif
+        return AZ::IO::FixedMaxPath(AZ::Utils::GetExecutableDirectory());
+    }
+
+    bool JoltHairComputeSystem::PreloadDxCompiler(AZStd::string& outFailureReason)
+    {
+#if defined(AZ_PLATFORM_WINDOWS)
+        // Already in the process (the editor's own shader tooling may have loaded it)?
+        // Then Jolt's relative LoadLibraryA resolves to it and there is nothing to do.
+        if (GetModuleHandleW(L"dxcompiler.dll") != nullptr)
+        {
+            return true;
+        }
+
+        const AZ::IO::FixedMaxPath candidates[] = {
+            GetThisModuleDirectory() / "dxcompiler.dll",
+            AZ::IO::FixedMaxPath(AZ::Utils::GetExecutableDirectory()) / "dxcompiler.dll",
+        };
+        for (const AZ::IO::FixedMaxPath& candidate : candidates)
+        {
+            AZStd::wstring candidateW;
+            AZStd::to_wstring(candidateW, candidate.c_str());
+            if (LoadLibraryW(candidateW.c_str()) != nullptr)
+            {
+                return true;
+            }
+        }
+
+        outFailureReason = AZStd::string::format(
+            "dxcompiler.dll was not found. Looked in '%s' (this gem's folder, where the JoltHair build deploys "
+            "it) and '%s' (the executable's). A clean rebuild of the JoltHair target should restore it.",
+            candidates[0].ParentPath().String().c_str(), candidates[1].ParentPath().String().c_str());
+        return false;
+#else
+        outFailureReason = "dxcompiler.dll is a Windows component";
+        return false;
+#endif
+    }
+
     bool JoltHairComputeSystem::LoadShader(
         const char* name, JPH::Array<JPH::uint8>& outData, JPH::String& outError)
     {
-        const AZ::IO::FixedMaxPath shaderPath =
-            AZ::IO::FixedMaxPath(AZ::Utils::GetExecutableDirectory()) / ShaderSubdirectory / name;
+        // The gem's folder first - the executable's only helps on a source-built
+        // engine, where the two are the same place.
+        const AZ::IO::FixedMaxPath candidates[] = {
+            GetThisModuleDirectory() / ShaderSubdirectory / name,
+            AZ::IO::FixedMaxPath(AZ::Utils::GetExecutableDirectory()) / ShaderSubdirectory / name,
+        };
 
         AZ::IO::SystemFile file;
-        if (!file.Open(shaderPath.c_str(), AZ::IO::SystemFile::SF_OPEN_READ_ONLY))
+        for (const AZ::IO::FixedMaxPath& candidate : candidates)
+        {
+            if (file.Open(candidate.c_str(), AZ::IO::SystemFile::SF_OPEN_READ_ONLY))
+            {
+                break;
+            }
+        }
+        if (!file.IsOpen())
         {
             // Almost always a deployment problem rather than a code one, so the message
-            // names the file it wanted and where it looked.
+            // names the file it wanted and both places it looked.
             outError = (AZStd::string::format(
-                "could not open '%s' - Jolt's compiled compute shaders were not deployed next to the executable",
-                shaderPath.c_str())).c_str();
+                "could not open '%s' in '%s' or '%s' - Jolt's compiled compute shaders were not deployed",
+                name, candidates[0].ParentPath().String().c_str(),
+                candidates[1].ParentPath().String().c_str())).c_str();
             return false;
         }
 
@@ -94,7 +166,7 @@ namespace JoltHair
 
         if (read != length)
         {
-            outError = (AZStd::string::format("'%s' ended early", shaderPath.c_str())).c_str();
+            outError = (AZStd::string::format("'%s' ended early", file.Name())).c_str();
             return false;
         }
         return true;
@@ -120,6 +192,16 @@ namespace JoltHair
         // JoltHairJoltRuntime.h.
         JoltHairJoltRuntime::EnsureInstalled();
 
+        // Before Jolt asks for it: Jolt loads DXC by bare name, which only searches
+        // the executable's directory and the system paths - the engine's bin when
+        // running an installed engine's editor, which is not where this gem's files
+        // are. Loading it here by absolute path makes Jolt's relative lookup find it
+        // already in the process.
+        if (!PreloadDxCompiler(m_failureReason))
+        {
+            return false;
+        }
+
         JPH::Ref<JPH::ComputeSystemDX12> computeSystem = new JPH::ComputeSystemDX12();
         // Before Initialize: ComputeSystem ships no default loader, and CreateComputeShader
         // is called the moment the hair shaders load.
@@ -128,22 +210,9 @@ namespace JoltHair
         JPH::ComputeSystemResult result;
         if (!computeSystem->Initialize(static_cast<ID3D12Device*>(nativeDevice), result) || result.HasError())
         {
-            const AZStd::string joltError = result.HasError() ? result.GetError().c_str() : "unknown error";
-            if (joltError.contains("dxcompiler"))
-            {
-                // Jolt reads its precompiled shaders' reflection data through DXC, so
-                // the DLL is required even though nothing is compiled at runtime. O3DE
-                // ships one, but only under Builders, which is not on the executable's
-                // search path - the gem's build copies it next to the binary.
-                m_failureReason =
-                    "dxcompiler.dll was not found next to the executable. It is deployed by the JoltHair "
-                    "build; a clean rebuild of the JoltHair target should restore it";
-            }
-            else
-            {
-                m_failureReason = AZStd::string::format(
-                    "Jolt could not start its DirectX 12 compute backend on Atom's device: %s", joltError.c_str());
-            }
+            m_failureReason = AZStd::string::format(
+                "Jolt could not start its DirectX 12 compute backend on Atom's device: %s",
+                result.HasError() ? result.GetError().c_str() : "unknown error");
             return false;
         }
 

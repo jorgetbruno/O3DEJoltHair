@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AzCore/IO/Path/Path.h>
 #include <AzCore/std/string/string.h>
 
 #include <Jolt/Jolt.h>
@@ -87,6 +88,23 @@ namespace JoltHair
         //! than compiling anything, but it still needs dxcompiler.dll to read the
         //! shader's reflection data and work out its binding slots.
         static bool LoadShader(const char* name, JPH::Array<JPH::uint8>& outData, JPH::String& outError);
+
+        //! The directory this gem's DLL was loaded from, which is where the build
+        //! deploys the shaders and dxcompiler.dll.
+        //!
+        //! NOT the executable directory: with an installed engine, the editor runs from
+        //! the engine's bin while gem modules load from the project's - so anything
+        //! resolved against the executable looks in a folder this gem never deploys to.
+        //! That is exactly how the first run failed. The executable directory is kept
+        //! only as a fallback for source-engine builds, where the two coincide.
+        static AZ::IO::FixedMaxPath GetThisModuleDirectory();
+
+        //! Loads dxcompiler.dll from this module's directory by absolute path, so that
+        //! Jolt's own LoadLibraryA("dxcompiler.dll") - a relative lookup that only
+        //! searches the executable's directory and the system paths - finds the module
+        //! already loaded and succeeds. Returns false with a reason naming the paths
+        //! it tried.
+        static bool PreloadDxCompiler(AZStd::string& outFailureReason);
 
         JPH::Ref<JPH::ComputeSystem> m_computeSystem;
         JPH::Ref<JPH::ComputeQueue> m_computeQueue;
