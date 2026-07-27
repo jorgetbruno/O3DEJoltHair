@@ -2,23 +2,30 @@
 
 GPU strand-based hair using Jolt's hair solver, running on Atom's DirectX 12 device.
 
-This is **milestone one of three**, and it is deliberately narrow. Its purpose is to
-prove the parts that were unknown before any of the graphics work is written. What it
-proves, it proves by running; what it does not do is listed at the bottom rather than
-implied to be nearly finished.
+Strands simulate on the GPU and render as lit ribbons, with the data never touching the
+CPU. **Milestones one and two are done and observed running; milestone three is
+partway.** What is proven, is proven by running — the [Status](#status) section separates
+what has been watched in the editor from what has only been built and unit-tested, and
+what is not done is listed rather than implied to be nearly finished.
+
+This is an experiment. Jolt itself still marks the hair solver work in progress.
 
 ## Why this is a separate gem
 
-The JoltPhysics gem has **no dependency on Atom**, and that is worth keeping. Hair
-unavoidably needs one — it runs on the renderer's GPU device. Folding it in would put a
-renderer dependency on every consumer of the physics gem, including dedicated servers
-that have no GPU at all, in exchange for a feature Jolt itself still marks work in
-progress.
+The **JoltPhysics gem** — <https://github.com/jorgetbruno/JoltPhysics/tree/main> — has
+**no dependency on Atom**, and that is worth keeping. Hair unavoidably needs one: it runs
+on the renderer's GPU device. Folding it in would put a renderer dependency on every
+consumer of the physics gem, including dedicated servers that have no GPU at all, in
+exchange for a feature that is still an experiment.
 
-Instead this gem reaches the backend the way `JoltBuoyancy` and `JoltSoftBody` already
-do, through `JoltPhysicsSystemRequests`. That bus exists for exactly this: it hands back
-a `JPH::PhysicsSystem*` for a scene, or null when the scene belongs to another physics
+Instead this gem reaches the backend the way `JoltBuoyancy` does, through
+`JoltPhysicsSystemRequests`. That bus exists for exactly this: it hands back a
+`JPH::PhysicsSystem*` for a scene, or null when the scene belongs to another physics
 backend, so an extension gem does no harm in a project not running Jolt.
+
+(The `JoltSoftBody` gem used to be the other example here. Soft bodies *own* bodies
+rather than perturbing someone else's, so they moved inside the physics gem — the same
+dividing line that keeps hair out here.)
 
 Note there is no `.Servers` alias in the build. That is the payoff.
 
@@ -104,7 +111,7 @@ from binary assets, which is the shape the real thing takes.
 
 ## Demo level
 
-`JoltPhysicsTest/Levels/Hair/Hair.prefab` — six entities in a row in front of the camera:
+`JoltPhysicsTest/Levels/Hair/Hair.prefab` — a row of subjects in front of the camera:
 
 | Entity | Shows |
 |---|---|
@@ -133,11 +140,15 @@ solver rather than of this gem:
 
 ## Status
 
-**Proven by running:**
+**Proven by unit test (11 tests):**
 
-- The groom builder produces a well-formed groom — unit tests, including that every
-  strand root lands on the scalp it is skinned to (the usual reason authored hair floats
-  off a head), and that this module's Jolt factory has the hair types registered.
+- Both groom builders produce well-formed grooms, including that every strand root lands
+  on the scalp it is skinned to (the usual reason authored hair floats off a head), that
+  a mesh-sourced groom is deterministic — the same mesh and count grow identical fur, so
+  a level does not reshuffle its hair on every load — and that a mesh with no surface
+  area is rejected rather than grown from.
+- This module's Jolt factory has the hair types registered (regression cover for the
+  crash below).
 - The gem builds and links against `Gem::Atom_RHI_DX12.Interface`.
 
 **Proven in the editor (observed 2026-07-26, installed engine, DX12):**
@@ -160,32 +171,43 @@ rendering as GPU ribbons at ~120 fps, strand data never touching the CPU:**
   no barriers, no cross-queue fences, no PCIe readback. A vertex-pulling shader
   (`Assets/Shaders/JoltHairStrands.azsl`, verified compiling through
   AssetProcessorBatch) expands each segment into a camera-facing ribbon from that
-  buffer plus a static segment-index buffer, with Kajiya-Kay-flavoured shading, and the
-  draw goes into the existing `auxgeom` draw list so no pass or pipeline work was
-  needed. The debug-line readback survives only as the fallback (`GPU ribbons` off, or
-  any setup failure — every failure path warns and falls back rather than going blank).
+  buffer plus a static segment-index buffer, with Kajiya-Kay shading, and the draw goes
+  into the existing `auxgeom` draw list so no pass or pipeline work was needed. The
+  debug-line readback survives only as the fallback (`GPU ribbons` off, or any setup
+  failure — every failure path warns and falls back rather than going blank).
+
+**Milestone three — built and unit-tested, not yet watched in the editor:**
+
+- *Scene-lit shading.* The ribbon shader takes its light from `SceneSrg`'s first
+  directional light rather than a hard-coded vector, so rotating the level's sun changes
+  how the hair is lit. Direction and colour balance only — **never the lux magnitude**,
+  because the auxgeom pass draws *after* tonemapping and a physical intensity would blow
+  out by orders of magnitude. A scene with no sun falls back to the old fixed vector.
+  Verified as far as it can be without a screenshot: the shader compiles against the
+  scene SRG through AssetProcessorBatch, zero failures.
+- *Grooms from render meshes.* See above. The `FurryBall_MeshGroom` entity in the demo
+  level is the thing to look at.
 
 **Deliberately not done yet:**
 - *Vulkan.* Jolt has a VK compute backend; Atom's Vulkan RHI would need the equivalent
   device handle. Until then the gem builds to nothing off Windows.
-- *Assets.* See above.
+- *Assets.* No DCC groom pipeline. See above.
+- *Skinning to a real skeleton.* Needs an EMotionFX actor to skin to; the scalp's skin
+  weights are uniform and its single joint is the identity.
 - *Frame synchronisation.* Jolt owns a compute queue on a device Atom is also driving.
-  Milestone one submits and waits, which is safe and slow. Overlapping the two properly
-  is where the real work is, and where the real bugs will be.
+  The gem submits and waits, which is safe and slow. Overlapping the two properly is
+  where the real work is, and where the real bugs will be — and it is blocked at the
+  source: `Hair::Update` ends in `ExecuteAndWait` internally, so the wait is not this
+  gem's to remove.
 
 ## Milestones
 
-1. **This.** Device handoff, compute dispatch, physics coupling — proven, drawn as debug
-   lines.
-2. **Done and observed.** Strands render from the GPU buffer as
-   shaded camera-facing ribbons via a feature processor and the auxgeom draw list; the
-   debug-line readback is now only a fallback. Not yet done from the original plan:
-   a dedicated material/pass, and overlapping the physics compute with the frame (the
-   copy still CPU-waits).
-3. **In progress.** Done: scene-lit shading — the ribbon shader reads the scene's first
-   directional light from `SceneSrg` for direction and colour balance (never its lux
-   magnitude: the auxgeom pass draws *after* tonemapping, so physical intensities would
-   blow out — brightness stays display-referred), with the old hard-coded light as the
-   no-sun fallback; and grooms grown from any entity's render mesh (above). Still open:
-   DCC groom assets, skinning to a real skeleton (needs an EMotionFX actor), and the
-   compute/frame overlap (blocked on `Hair::Update` ending in `ExecuteAndWait`).
+1. **Done and observed.** Device handoff, compute dispatch, physics coupling — strands
+   simulating, drawn as debug lines.
+2. **Done and observed.** Strands render from the GPU buffer as shaded camera-facing
+   ribbons via a feature processor and the auxgeom draw list; the debug-line readback is
+   now only a fallback.
+3. **Partway.** Done and unit-tested: scene-lit shading, and grooms grown from any
+   entity's render mesh. Still open: DCC groom assets, skinning to a real skeleton, a
+   dedicated material/pass instead of borrowing `auxgeom`, and the compute/frame overlap
+   — the last one blocked upstream rather than unstarted.
